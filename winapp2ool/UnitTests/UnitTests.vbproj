@@ -93,6 +93,7 @@
     <Compile Include="VariableExpanderTests.vb" />
     <Compile Include="Winapp2FileVersionTests.vb" />
     <Compile Include="WinappDebugDataTests.vb" />
+    <Compile Include="SafetyRegressionTests.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="My Project\Application.Designer.vb">
       <AutoGen>True</AutoGen>
@@ -128,6 +129,14 @@
       <LastGenOutput>Settings.Designer.vb</LastGenOutput>
     </None>
     <None Include="packages.config" />
+    <Content Include="bin\Debug\WinappDebugInputs.ini" Condition="'$(Configuration)' != 'Debug'">
+      <Link>WinappDebugInputs.ini</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="bin\Debug\WinappDebugOutputs.ini" Condition="'$(Configuration)' != 'Debug'">
+      <Link>WinappDebugOutputs.ini</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\winapp2ool.vbproj">

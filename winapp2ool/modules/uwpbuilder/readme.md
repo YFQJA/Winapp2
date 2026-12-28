@@ -351,7 +351,7 @@ The output file opens with a generated header comment block:
 
 The normalization above is supposed to be formatting-only. Every entry is decomposed into semantic units before and after the lint pass and compared. The repairs and optimizations (reordering, renumbering, pattern alphabetization, same-path merges, exact-duplicate removal) are invisible to that comparison, so a difference means the generator output something the linter silently rewrote or destroyed.
 
-On a difference the run reports every finding, writes the pre-lint content to `uwp.prelint.ini` beside the output, and sets exit code 1, which fails the scripted build rather than committing bad data.
+On a difference the run reports every finding, writes the pre-lint content to a unique `uwp.<id>.prelint.txt` beside the output, and fails with exit code 1 before publishing. The diagnostic cannot enter the next INI merge.
 
 This indicates a bug in the data output by the generator, not a normal validation warning: reaching it means either an AppInfo value or a scaffold template produces a key the linter considers wrong. Every generative module (BrowserBuilder, UWPBuilder, EntryBuilder) runs this check.
 

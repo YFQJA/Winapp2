@@ -215,9 +215,14 @@ Public Module Trim
 
         ' Ensure we have an online connection before continuing if necessary
         Dim noNtwk = "Internet connection lost! Please check your network connection and try again"
-        If denyActionWithHeader(DownloadFileToTrim AndAlso Not checkOnline(), noNtwk) Then Return
+        If denyActionWithHeader(DownloadFileToTrim AndAlso (isOffline OrElse Not checkOnline()), noNtwk) Then
+            If IsCommandLineMode OrElse SuppressOutput Then Environment.ExitCode = 1
+            Return
+        End If
 
-        Dim winapp2 As New winapp2file2(If(DownloadFileToTrim, getRemoteIniFile2(getWinappLink), TrimFile1.Load(TrimModuleSettingsChanged, NameOf(Trim), NameOf(TrimFile1), NameOf(TrimModuleSettingsChanged))))
+        Dim source = If(DownloadFileToTrim, getRemoteIniFile2(getWinappLink), TrimFile1.Load(TrimModuleSettingsChanged, NameOf(Trim), NameOf(TrimFile1), NameOf(TrimModuleSettingsChanged)))
+        If Not enforceFileHasContent(source) Then Return
+        Dim winapp2 As New winapp2file2(source)
 
         clrConsole()
         Dim progress As New MenuSection
@@ -238,6 +243,14 @@ Public Module Trim
         gLog($"{winapp2.Count} entries remain.")
 
         ' Print trim summary to the user
+        If DownloadFileToTrim AndAlso winapp2.Count = 0 Then
+            setNextMenuHeaderText("No matching rules. Existing file kept.", printColor:=ConsoleColor.Red)
+            If IsCommandLineMode Then Environment.ExitCode = 1
+            Return
+        End If
+        ' Save the trimmed file back to disk
+        iniFile2.Empty(TrimFile3.Dir, TrimFile3.Name).OverwriteToFile(winapp2.ToWinapp2String(), preservePrevious:=DownloadFileToTrim)
+
         clrConsole()
         Dim out As New MenuSection
         out.AddTopBorder() _
@@ -251,8 +264,6 @@ Public Module Trim
            .AddBottomBorder()
         out.Print()
 
-        ' Save the trimmed file back to disk
-        iniFile2.Empty(TrimFile3.Dir, TrimFile3.Name).OverwriteToFile(winapp2.ToWinapp2String())
 
         ' If we downloaded the latest file, then we probably can mark winapp2 as having been updated
         If DownloadFileToTrim Then waUpdateIsAvail = False

@@ -158,6 +158,7 @@ Public Module Winapp2ool
         Dim out = $"{fileName} was empty or not found"
         setNextMenuHeaderText(out, printColor:=ConsoleColor.DarkRed)
         gLog($"  {out}")
+        If IsCommandLineMode Then Environment.ExitCode = 1
 
         Return False
 

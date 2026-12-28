@@ -298,6 +298,9 @@ Public Class iniFile2
                 _comments.Add(New iniComment2(line, lineNumber))
             ElseIf line.StartsWith("[", StringComparison.InvariantCulture) Then
                 Dim sectionName = line.TrimStart(CChar("[")).TrimEnd(CChar("]"))
+                If Contains(sectionName) Then
+                    Throw New InvalidDataException($"Duplicate section [{sectionName}] in {Name} at line {lineNumber}. Refusing to discard its keys.")
+                End If
                 currentSection = New iniSection2(sectionName, lineNumber)
                 AddSection(currentSection)
             ElseIf currentSection IsNot Nothing Then
@@ -314,7 +317,7 @@ Public Class iniFile2
     '''
     ''' <param name="text">The text to write</param>
     ''' <param name="condition">When <c>False</c>, the write is skipped</param>
-    Public Sub OverwriteToFile(text As String, Optional condition As Boolean = True)
+    Public Sub OverwriteToFile(text As String, Optional condition As Boolean = True, Optional preservePrevious As Boolean = False)
 
         If Not condition Then Return
 
@@ -322,23 +325,18 @@ Public Class iniFile2
 
         Try
 
-            If Not IO.File.Exists(Path()) Then
-                gLog($"Target file doesn't exist")
-                gLog($"Creating {Dir}")
-                IO.Directory.CreateDirectory(Dir)
-                gLog($"Creating {Path()}")
-                Using IO.File.CreateText(Path()) : End Using
-            End If
-
-            Using file As New IO.StreamWriter(Path())
-                file.Write(text)
-            End Using
+            AtomicFile.Write(Path(),
+                Sub(stream)
+                    Using writer As New StreamWriter(stream, New UTF8Encoding(False, True), 1024, leaveOpen:=True)
+                        writer.Write(text)
+                    End Using
+                End Sub, preservePrevious:=preservePrevious)
             gLog("  Save complete")
 
-        Catch ex As IO.IOException
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
 
-            gLog("  Save failed")
-            handleIOException(ex)
+            gLog($"  Save failed: {Path()}: {ex.Message}")
+            Throw New IOException($"Unable to save {Path()}", ex)
 
         End Try
 

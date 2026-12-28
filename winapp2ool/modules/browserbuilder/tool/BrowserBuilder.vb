@@ -84,13 +84,14 @@ Public Module BrowserBuilder
 
         Dim sourceDir = BuilderFile1.Dir
 
-        Dim chromiumIni = iniFile2.FromFile($"{sourceDir}\chromium.ini")
-        Dim geckoIni = iniFile2.FromFile($"{sourceDir}\gecko.ini")
+        Dim chromiumIni = iniFile2.FromFile(browserInputPath(sourceDir, "chromium.ini"))
+        Dim geckoIni = iniFile2.FromFile(browserInputPath(sourceDir, "gecko.ini"))
         Dim noRules = chromiumIni.Count + geckoIni.Count = 0
 
         If noRules Then
 
             setNextMenuHeaderText("No valid generative rulesets found", printColor:=ConsoleColor.Red)
+            If IsCommandLineMode Then Environment.ExitCode = 1
             Return
 
         End If
@@ -154,7 +155,7 @@ Public Module BrowserBuilder
             Dim flavorSecRep = loadFlavorFile(sourceDir, "browser_section_replacements.ini")
             Dim flavorKeyRep = loadFlavorFile(sourceDir, "browser_key_replacements.ini")
 
-            Flavorize(outputFile, outputFile, output, flavorAdd, flavorSecRem, flavorNameRem, flavorValRem, flavorSecRep, flavorKeyRep)
+            Flavorize(outputFile, outputFile, output, flavorAdd, flavorSecRem, flavorNameRem, flavorValRem, flavorSecRep, flavorKeyRep, publish:=False)
 
             outputFile = remotedebugGuarded(outputFile, NameOf(BrowserBuilder), output)
 
@@ -322,8 +323,19 @@ Public Module BrowserBuilder
     ''' </returns>
     Private Function loadFlavorFile(dir As String, name As String) As iniFile2
 
-        Dim path = $"{dir}\{name}"
+        Dim path = browserInputPath(dir, name)
         Return If(IO.File.Exists(path), iniFile2.FromFile(path), Nothing)
+
+    End Function
+
+    ' A separate output name in the source directory is valid. Never overwrite a template
+    ' or create one of the optional correction files as an accidental future input.
+    Private Function browserInputPath(dir As String, name As String) As String
+        Dim source = IO.Path.GetFullPath(IO.Path.Combine(dir, name))
+        If source.Equals(IO.Path.GetFullPath(BuilderFile2.Path()), StringComparison.OrdinalIgnoreCase) Then
+            Throw New IO.IOException($"Browser Builder output overlaps an input: {source}")
+        End If
+        Return source
 
     End Function
 
