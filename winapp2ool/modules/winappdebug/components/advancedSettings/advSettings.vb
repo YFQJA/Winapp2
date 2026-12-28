@@ -42,9 +42,8 @@ Public Module advSettings
                     setNextMenuHeaderText($"Scan {enStr(prev)}d", printColor:=If(Not prev, ConsoleColor.Green, ConsoleColor.Red))
                     r.ShouldScan = Not prev
                     ScanSettingsChanged = True
-                    SetSetting(NameOf(WinappDebug), r.LintName & "_Scan", tsInvariant(r.ShouldScan))
-                    FlushIfDirty2()
                     If Not r.ShouldScan Then r.turnOff()
+                    persistScanSettings()
                 End Sub)
 
         Next
@@ -63,9 +62,8 @@ Public Module advSettings
                     setNextMenuHeaderText($"Repair {enStr(prev)}d", printColor:=If(Not prev, ConsoleColor.Green, ConsoleColor.Red))
                     r.ShouldRepair = Not prev
                     ScanSettingsChanged = True
-                    SetSetting(NameOf(WinappDebug), r.LintName & "_Repair", tsInvariant(r.ShouldRepair))
-                    FlushIfDirty2()
                     If r.ShouldRepair Then r.turnOn()
+                    persistScanSettings()
                 End Sub)
 
         Next
@@ -74,6 +72,7 @@ Public Module advSettings
         menu.AddDispatchedResetOpt("Scan And Repair", ScanSettingsChanged,
             Sub()
                 resetScanSettings()
+                persistScanSettings()
                 setNextMenuHeaderText("Settings Reset", printColor:=ConsoleColor.Yellow)
             End Sub)
 
@@ -106,6 +105,7 @@ Public Module advSettings
 
             Rules.ForEach(Sub(rule) rule.turnOff())
             ScanSettingsChanged = True
+            persistScanSettings()
             Return
 
         End If
@@ -134,7 +134,7 @@ Public Module advSettings
     ''' <summary> 
     ''' Determines which if any lint rules have been modified and whether or not only some repairs are scheduled to run 
     ''' </summary>
-    Private Sub determineScanSettings()
+    Friend Sub determineScanSettings()
 
         Dim repairAll = True
         Dim repairAny = False
@@ -163,8 +163,15 @@ Public Module advSettings
 
         Rules.ForEach(Sub(rule) rule.resetParams())
         ScanSettingsChanged = False
+        RepairErrsFound = True
         RepairSomeErrsFound = False
 
+    End Sub
+
+    Private Sub persistScanSettings()
+        determineScanSettings()
+        SaveLintSettings()
+        FlushIfDirty2()
     End Sub
 
 End Module

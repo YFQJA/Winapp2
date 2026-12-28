@@ -58,8 +58,8 @@ Imports System.Reflection
     ''' </summary>
     Private Shared Iterator Function GetRepairTestCases() As IEnumerable(Of Object())
 
-        Dim inputPath = IO.Path.Combine(Environment.CurrentDirectory, "WinappDebugInputs.ini")
-        Dim outputPath = IO.Path.Combine(Environment.CurrentDirectory, "WinappDebugOutputs.ini")
+        Dim inputPath = IO.Path.Combine(IO.Path.GetDirectoryName(GetType(WinappDebugDataTests).Assembly.Location), "WinappDebugInputs.ini")
+        Dim outputPath = IO.Path.Combine(IO.Path.GetDirectoryName(GetType(WinappDebugDataTests).Assembly.Location), "WinappDebugOutputs.ini")
         If Not IO.File.Exists(inputPath) OrElse Not IO.File.Exists(outputPath) Then
             Yield {Nothing, Nothing, Integer.MinValue, -1, winapp2ool.Winapp2ool.WinappFlavor.NonCCleaner, False, Nothing}
             Return
@@ -183,7 +183,9 @@ Imports System.Reflection
                 Yield {secs, Nothing, 0, -1, groupFlavor(gName), False,
                        $"No matching output section(s) for group '{gName}': {String.Join(", ", missingNames)}"}
             Else
-                Yield {secs, exps, groupRuleIndex(gName), groupExpectedErrors(gName), groupFlavor(gName), groupScanOnly(gName), Nothing}
+                Dim groupNames As New HashSet(Of String)(exps.Select(Function(s) s.Name), StringComparer.OrdinalIgnoreCase)
+                Dim ordered = outputFile.Where(Function(s) groupNames.Contains(s.Name)).ToArray()
+                Yield {secs, ordered, groupRuleIndex(gName), groupExpectedErrors(gName), groupFlavor(gName), groupScanOnly(gName), Nothing}
             End If
 
         Next
@@ -201,11 +203,11 @@ Imports System.Reflection
     ''' </summary>
     <TestMethod()> Public Sub AALoadDataFiles_Success()
 
-        Dim inputPath = IO.Path.Combine(Environment.CurrentDirectory, "WinappDebugInputs.ini")
-        Dim outputPath = IO.Path.Combine(Environment.CurrentDirectory, "WinappDebugOutputs.ini")
+        Dim inputPath = IO.Path.Combine(IO.Path.GetDirectoryName(GetType(WinappDebugDataTests).Assembly.Location), "WinappDebugInputs.ini")
+        Dim outputPath = IO.Path.Combine(IO.Path.GetDirectoryName(GetType(WinappDebugDataTests).Assembly.Location), "WinappDebugOutputs.ini")
 
         If Not IO.File.Exists(inputPath) OrElse Not IO.File.Exists(outputPath) Then
-            Assert.Inconclusive("WinappDebugInputs.ini and/or WinappDebugOutputs.ini not present")
+            Assert.Fail("WinappDebugInputs.ini and/or WinappDebugOutputs.ini not present")
             Return
         End If
 
@@ -247,7 +249,7 @@ Imports System.Reflection
         End If
 
         If ruleIndex = Integer.MinValue Then
-            Assert.Inconclusive("Test load failure")
+            Assert.Fail("Test load failure")
             Return
         End If
 
@@ -275,16 +277,13 @@ Imports System.Reflection
             End If
 
             ' Assert each expected section against its matching repaired entry (matched by name)
-            For Each expected In expectedSections
-                Dim match As winapp2ool.winapp2entry2 = Nothing
-                For Each e In testFile.Entries
-                    If e.Name.Equals(expected.Name, StringComparison.OrdinalIgnoreCase) Then
-                        match = e
-                        Exit For
-                    End If
-                Next
-                If match Is Nothing Then
-                    Assert.Fail($"No repaired entry found matching expected section '{expected.Name}'")
+            Dim actualSections = testFile.Entries.ToArray()
+            Assert.AreEqual(expectedSections.Length, actualSections.Length, "Unexpected section count")
+            For i = 0 To expectedSections.Length - 1
+                Dim expected = expectedSections(i)
+                Dim match = actualSections(i)
+                If match Is Nothing OrElse Not String.Equals(match.Name, expected.Name, StringComparison.OrdinalIgnoreCase) Then
+                    Assert.Fail($"No repaired entry found matching expected section '{expected.Name}' at index {i}")
                     Return
                 End If
                 Dim repairedKeys = match.ToIniSection().Keys.Select(Function(k) k.ToString()).ToList()
