@@ -204,7 +204,7 @@ Public Class CliArgSpec
     ''' A function that returns the download setting's current value, used to detect
     ''' offline violations after the toggle has been applied. <br /><br />
     ''' Optional, Default: <c> Nothing </c> <br />
-    ''' omit if no offline guard is needed.
+    ''' without a state reader, the flag itself requests a download.
     ''' </param>
     Public Function WithDownload(toggle As Action,
                         Optional getState As Func(Of Boolean) = Nothing) As CliArgSpec
@@ -346,23 +346,14 @@ Public Class CliArgSpec
 
         If _downloadToggle Is Nothing Then Return
 
-        If cmdargs.Contains("-d") Then
-
+        Dim requested = cmdargs.RemoveAll(Function(arg) arg.Equals("-d", StringComparison.OrdinalIgnoreCase)) > 0
+        If requested Then
             gLog("Found download argument -d")
             _downloadToggle()
-            cmdargs.Remove("-d")
-
         End If
 
-        If _downloadGetState Is Nothing Then Return
-
-        If _downloadGetState() AndAlso isOffline AndAlso Not SuppressOutput Then
-
-            Console.WriteLine("Winapp2ool Is currently in offline mode, but you have issued commands that require a network connection. Please try again with a network connection. Press any key to exit.")
-            Console.ReadKey()
-            Environment.Exit(0)
-
-        End If
+        Dim needsDownload = If(_downloadGetState Is Nothing, requested, _downloadGetState())
+        If needsDownload Then RequireDownloadConnection()
 
     End Sub
 

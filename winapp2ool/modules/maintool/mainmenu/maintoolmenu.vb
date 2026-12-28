@@ -60,7 +60,7 @@ Module maintoolmenu
                 Sub() initModule("Winapp2ool Settings", AddressOf printMainToolSettingsMenu, AddressOf handleMainToolSettingsInput))
 
         ' Update notifications
-        getUpdateNotification(waUpdateIsAvail, "winapp2.ini", localWa2Ver, latestWa2Ver, menu)
+        getUpdateNotification(waUpdateIsAvail, getLocalWinappName(), localWa2Ver, latestWa2Ver, menu)
         getUpdateNotification(updateIsAvail, "Winapp2ool", currentVersion, latestVersion, menu)
 
         ' User warnings for limited feature availability
@@ -74,35 +74,31 @@ Module maintoolmenu
         End If
 
         menu.AddBlank(waUpdateIsAvail) _
-            .AddDispatchedOption("Update Winapp2.ini", "Update your local copy of winapp2.ini",
+            .AddDispatchedOption($"Update {getLocalWinappName()}", $"Update your local copy of {getLocalWinappName()}",
                 Sub()
                     clrConsole()
                     cwl("Downloading, this may take a moment...")
-                    download(New iniFileChooser(Environment.CurrentDirectory, "winapp2.ini"), getWinappLink, False)
-                    waUpdateIsAvail = False
+                    If download(New iniFileChooser(Environment.CurrentDirectory, getLocalWinappName()), getWinappLink, False) Then waUpdateIsAvail = False
                 End Sub, condition:=waUpdateIsAvail) _
-            .AddDispatchedOption("Update & Trim", "Download and trim the latest winapp2.ini",
+            .AddDispatchedOption("Update & Trim", $"Download and trim the latest {getLocalWinappName()}",
                 Sub()
                     clrConsole()
                     cwl("Downloading & trimming, this may take a moment...")
                     remoteTrim(New iniFileChooser(Environment.CurrentDirectory, ""),
-                               New iniFileChooser(Environment.CurrentDirectory, "winapp2.ini", "winapp2.ini"),
+                               New iniFileChooser(Environment.CurrentDirectory, getLocalWinappName(), getLocalWinappName()),
                                True)
-                    waUpdateIsAvail = False
                 End Sub, condition:=waUpdateIsAvail) _
-            .AddDispatchedOption("Show winapp2.ini changelog", "See the difference between your local file and the latest",
+            .AddDispatchedOption($"Show {getLocalWinappName()} changelog", "See the difference between your local file and the latest",
                 Sub()
                     clrConsole()
                     cwl("Downloading & diffing, this may take a moment...")
-                    DiffRemoteFile(New iniFileChooser(Environment.CurrentDirectory, "winapp2.ini"))
-                    setNextMenuHeaderText("Diff Complete", printColor:=ConsoleColor.Green)
+                    DiffRemoteFile(New iniFileChooser(Environment.CurrentDirectory, getLocalWinappName()))
                 End Sub, condition:=waUpdateIsAvail) _
             .AddDispatchedOption("Show trimmed changelog", "See the difference between your trimmed local file and the latest",
                                  Sub()
                                      clrConsole()
                                      cwl("Downloading, trimming, & diffing, this may take a moment...")
-                                     DiffRemoteFile(New iniFileChooser(Environment.CurrentDirectory, "winapp2.ini"), True)
-                                     setNextMenuHeaderText("Diff Complete", printColor:=ConsoleColor.Green)
+                                     DiffRemoteFile(New iniFileChooser(Environment.CurrentDirectory, getLocalWinappName()), True)
                                  End Sub, condition:=waUpdateIsAvail) _
             .AddBlank(waUpdateIsAvail) _
             .AddDispatchedOption("Update Winapp2ool", "Get the latest Winapp2ool.exe",
@@ -112,8 +108,9 @@ Module maintoolmenu
                 End Sub, condition:=updateIsAvail AndAlso Not DotNetFrameworkOutOfDate) _
             .AddDispatchedOption("Go online", "Retry your internet connection",
                 Sub()
+                    isOffline = False ' The user explicitly requested a retry.
                     chkOfflineMode()
-                    setNextMenuHeaderText("Winapp2ool was unable to establish a network connection. You are still in offline mode.", printColor:=ConsoleColor.Red)
+                    If isOffline Then setNextMenuHeaderText("Winapp2ool was unable to establish a network connection. You are still in offline mode.", printColor:=ConsoleColor.Red)
                 End Sub, condition:=isOffline)
 
         Return menu

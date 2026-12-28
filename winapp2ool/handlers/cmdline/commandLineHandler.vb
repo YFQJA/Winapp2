@@ -125,19 +125,33 @@ Public Module commandLineHandler
     ''' </summary>
     Public Sub processCommandLineArgs()
 
-        cmdargs = ReconstructArgs(Environment.GetCommandLineArgs())
+        Dim originalArgs = Environment.GetCommandLineArgs()
+        cmdargs = ReconstructArgs(originalArgs)
         Dim argStr = String.Join(",", cmdargs)
         gLog($"Found commandline args: {argStr}")
 
 
-        cmdargs.RemoveAll(Function(a) a.Equals("-offline", StringComparison.OrdinalIgnoreCase))
-
-        checkUpdates(cmdargs.Contains("-autoupdate"))
-        If updateIsAvail Then autoUpdate()
-
-        invertSettingAndRemoveArg(SuppressOutput, "-s")
+        Dim offline = cmdargs.RemoveAll(Function(a) a.Equals("-offline", StringComparison.OrdinalIgnoreCase)) > 0
+        Dim requestedUpdate = cmdargs.RemoveAll(Function(a) a.Equals("-autoupdate", StringComparison.OrdinalIgnoreCase)) > 0
+        cmdargs.RemoveAll(Function(a) a.Equals("-s", StringComparison.OrdinalIgnoreCase))
         invertSettingAndRemoveArg(SaveGlobalLogOnExit, "-writelog")
         processFlavorArgs()
+
+        If offline Then isOffline = True
+        Dim explicitToolDownload = cmdargs.Count >= 2 AndAlso
+            {"download", "-download", "8", "-8"}.Contains(cmdargs(0).ToLowerInvariant()) AndAlso
+            {"winapp2ool", "2"}.Contains(cmdargs(1).ToLowerInvariant())
+        If requestedUpdate AndAlso Not isOffline AndAlso Not explicitToolDownload Then
+            checkUpdates(True)
+            If Not checkedForUpdates Then
+                Environment.ExitCode = 1
+                Return
+            End If
+            If updateIsAvail Then
+                autoUpdate(originalArgs.Skip(1).ToArray())
+                Return
+            End If
+        End If
 
         If cmdargs.Count = 0 Then Return
 
@@ -237,17 +251,28 @@ Public Module commandLineHandler
     End Sub
 
     ''' <summary>
-    ''' Prints an error to the user and exits the application after they have pressed a key
+    ''' Stops command-line downloads before any connection attempt, prompt or file creation.
+    ''' </summary>
+    Friend Sub RequireDownloadConnection()
+
+        If isOffline Then printErrExit("Offline mode: a download requires a network connection.", waitForKey:=False)
+
+    End Sub
+
+    ''' <summary>
+    ''' Prints an error and exits the application, optionally waiting for a key
     ''' </summary>
     ''' 
     ''' <param name="errTxt">
     ''' The text to be printed to the user
     ''' </param>
-    Private Sub printErrExit(errTxt As String)
+    Friend Sub printErrExit(errTxt As String, Optional waitForKey As Boolean = True)
 
         gLog(errTxt)
 
-        If Not SuppressOutput Then
+        If Not waitForKey Then
+            Console.Error.WriteLine(errTxt)
+        ElseIf Not SuppressOutput Then
 
             Console.WriteLine($"{errTxt} Press any key to exit.")
             crk()

@@ -46,9 +46,17 @@ Module downloadr
 
         Try
 
-            Dim dl As New WebClient
-            dl.DownloadFile(New Uri(link), path)
-            dl.Dispose()
+            Dim source As New Uri(link)
+            If isOffline AndAlso Not source.IsFile Then Return False
+            AtomicFile.Write(path,
+                Sub(output)
+                    Using client As New WebClient(), input = client.OpenRead(source)
+                        input.CopyTo(output)
+                        CheckTransfer(output.Length, client.ResponseHeaders("Content-Length"),
+                                      client.ResponseHeaders("Transfer-Encoding"))
+                    End Using
+                End Sub,
+                Sub(staged) ValidateDownload(source, staged), preservePrevious:=True)
             Return True
 
         Catch ex As WebException
@@ -58,12 +66,68 @@ Module downloadr
 
         Catch e As Exception
 
-            exc(e)
+            gLog($"Download to {path} failed: {e.Message}")
             Return False
 
         End Try
 
     End Function
+
+    Friend Sub CheckTransfer(received As Long, contentLength As String, transferEncoding As String)
+        Dim expected As Long
+        ' WebClient verifies the terminating chunk of a chunked response. A bare EOF
+        ' without either framing mechanism cannot distinguish truncation from success.
+        Dim complete = If(String.IsNullOrEmpty(contentLength),
+                          String.Equals(transferEncoding, "chunked", StringComparison.OrdinalIgnoreCase),
+                          Long.TryParse(contentLength, expected) AndAlso received = expected)
+        If received <= 0 OrElse Not complete Then Throw New InvalidDataException("Empty or incomplete download.")
+    End Sub
+
+    Friend Sub ValidateDownload(source As Uri, staged As String)
+        Select Case Path.GetExtension(source.AbsolutePath).ToLowerInvariant()
+            Case ".ini", ".rules"
+                Dim rules = iniFile2.FromFile(staged)
+                If rules.Count = 0 OrElse rules.Any(Function(section) section.Keys.Count = 0) Then
+                    Throw New InvalidDataException("Missing or incomplete rule sections.")
+                End If
+
+                ' Winapp2 publishes both the version and section count. A partial response
+                ' with a valid first section must not replace the last good rules.
+                If Path.GetFileNameWithoutExtension(source.AbsolutePath).Equals("winapp2", StringComparison.OrdinalIgnoreCase) Then
+                    ' Every published flavor is newline-terminated. Counting sections alone
+                    ' misses a transfer that ends inside the last section or pattern.
+                    Using input = File.OpenRead(staged)
+                        input.Seek(-1, SeekOrigin.End)
+                        If input.ReadByte() <> 10 Then Throw New InvalidDataException("Incomplete final Winapp2 line.")
+                    End Using
+                    For Each section In rules
+                        If Not section.Keys.Any(Function(key) key.typeIs("FileKey") OrElse key.typeIs("RegKey")) OrElse
+                           section.Keys.Any(Function(key) String.IsNullOrEmpty(key.Value) OrElse key.KeyType = "Error") Then
+                            Throw New InvalidDataException($"Incomplete Winapp2 section: {section.Name}")
+                        End If
+                        For Each key In section.Keys.Where(Function(k) k.typeIs("FileKey"))
+                            Dim parts = key.PipeSplit
+                            If parts.Length > 3 OrElse parts.Any(Function(p) p.Length = 0) OrElse
+                               (parts.Length = 3 AndAlso parts(2) <> "RECURSE" AndAlso parts(2) <> "REMOVESELF") Then
+                                Throw New InvalidDataException($"Incomplete FileKey in {section.Name}")
+                            End If
+                        Next
+                    Next
+                    Dim header = File.ReadLines(staged).Take(2).ToArray()
+                    Dim count As Integer
+                    Const prefix As String = "; # of entries: "
+                    If header.Length <> 2 OrElse Not Text.RegularExpressions.Regex.IsMatch(header(0), "^; Version: [0-9]{6}$") OrElse
+                       Not header(1).StartsWith(prefix, StringComparison.Ordinal) OrElse
+                       Not Integer.TryParse(header(1).Substring(prefix.Length).Replace(",", ""), count) OrElse count <> rules.Count Then
+                        Throw New InvalidDataException("Incomplete Winapp2 release or invalid header.")
+                    End If
+                End If
+            Case ".exe"
+                If Not Reflection.AssemblyName.GetAssemblyName(staged).Name.Equals("winapp2ool", StringComparison.OrdinalIgnoreCase) Then
+                    Throw New InvalidDataException("Unexpected executable.")
+                End If
+        End Select
+    End Sub
 
     ''' <summary>
     ''' Downloads a file from the internet to the path described by an <c>iniFileChooser</c>,
@@ -87,10 +151,10 @@ Module downloadr
     ''' Indicates that all downloading output should be suppressed
     ''' <br /> Optional, Default: <c> False </c>
     ''' </param>
-    Public Sub download(pathHolder As iniFileChooser,
-                        link As String,
-               Optional prompt As Boolean = True,
-               Optional quietly As Boolean = False)
+    Public Function download(pathHolder As iniFileChooser,
+                             link As String,
+                    Optional prompt As Boolean = True,
+                    Optional quietly As Boolean = False) As Boolean
 
         If Not Directory.Exists(pathHolder.Dir) Then Directory.CreateDirectory(pathHolder.Dir)
 
@@ -101,8 +165,6 @@ Module downloadr
             If Not nfilename.Trim.Length = 0 Then pathHolder.Name = nfilename
         End If
 
-        If Not prompt Then fDelete(pathHolder.Path())
-
         cwl($"Downloading {pathHolder.Name}...", Not quietly)
 
         Dim success = dlFile(link, pathHolder.Path())
@@ -112,9 +174,13 @@ Module downloadr
 
         setNextMenuHeaderText($"Download {If(success, "", "in")}complete: {pathHolder.Name}", Not success AndAlso Not quietly, ConsoleColor.Red)
 
-        If Not success Then crl()
+        If Not success Then
+            If IsCommandLineMode Then Environment.ExitCode = 1
+            If Not quietly AndAlso Not SuppressOutput Then crl()
+        End If
+        Return success
 
-    End Sub
+    End Function
 
     ''' <summary>
     ''' Reads a file until a specified line number, returns the contents of that line
@@ -157,6 +223,8 @@ Module downloadr
     ''' <c> False </c> otherwise
     ''' </returns>
     Public Function checkOnline() As Boolean
+
+        If isOffline Then Return False
 
         Try
 
@@ -218,15 +286,11 @@ Module downloadr
     ''' <param name="remotelink">
     ''' A URL pointing to a file to be downloaded 
     ''' </param>
-    Public Function setDownloadedFileStage(remotelink As String) As String
+    Public Function setDownloadedFileStage(remotelink As String, Optional directoryPath As String = Nothing) As String
 
-        Dim tmpDir = Environment.GetEnvironmentVariable("temp")
-        Dim tmpName = remotelink.Split(CChar("/")).Last
-        Dim tmpPath = $"{tmpDir}\{tmpName}"
-
-        fDelete(tmpPath)
-        dlFile(remotelink, tmpPath)
-
+        Dim name = Path.GetFileName(New Uri(remotelink).AbsolutePath)
+        Dim tmpPath = Path.Combine(If(directoryPath, Path.GetTempPath()), Guid.NewGuid().ToString("N") & "-" & name)
+        If Not dlFile(remotelink, tmpPath) Then Return Nothing
         Return tmpPath
 
     End Function
@@ -245,19 +309,12 @@ Module downloadr
     ''' </returns>
     Public Function getRemoteIniFile2(address As String) As iniFile2
 
+        Dim path = setDownloadedFileStage(address)
+        If path Is Nothing Then Return Nothing
         Try
-
-            Dim path = setDownloadedFileStage(address)
-
-            If Not File.Exists(path) Then Throw New WebException : Return Nothing
-
             Return iniFile2.FromFile(path)
-
-        Catch ex As WebException
-
-            handleWebException(ex)
-            Return Nothing
-
+        Finally
+            File.Delete(path)
         End Try
 
     End Function
