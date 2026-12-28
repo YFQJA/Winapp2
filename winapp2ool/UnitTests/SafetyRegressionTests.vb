@@ -19,6 +19,85 @@ Public Class SafetyRegressionTests
     End Function
 
     <TestMethod>
+    Public Sub SlotAliasesShareOneDirectoryAndOneFilename()
+        Dim previous = commandLineHandler.cmdargs
+        Try
+            Dim dest As New iniFileChooser("untouched", "default.ini")
+            Dim spec As New CliArgSpec("test")
+            spec.WithFile(3, dest, "output")
+            For Each args In {New String() {"-3f", "first.ini", "-3f", "second.ini"},
+                              New String() {"-outputf", "first.ini", "-3f", "second.ini"},
+                              New String() {"-3d", "first", "-outputd", "second"}}
+                commandLineHandler.cmdargs = args.ToList()
+                Assert.ThrowsException(Of ArgumentException)(Sub() spec.Parse())
+                Assert.IsFalse(spec.HasExplicitName(dest))
+                Assert.AreEqual("untouched", dest.Dir)
+                Assert.AreEqual("default.ini", dest.Name)
+            Next
+            For Each args In {New String() {"-3d", "build.v2", "-3f", "selected.ini"},
+                              New String() {"-3f", "selected.ini", "-outputd", "build.v2"},
+                              New String() {"-3d", "build.v2", "-outputf", "selected.ini"}}
+                commandLineHandler.cmdargs = args.ToList()
+                spec.Parse()
+                Assert.AreEqual(Path.GetFullPath("build.v2\selected.ini"), dest.Path())
+                Assert.IsTrue(spec.HasExplicitName(dest))
+            Next
+            commandLineHandler.cmdargs = New String() {"-3d", "out\legacy.ini"}.ToList()
+            spec.Parse()
+            Assert.AreEqual(Path.GetFullPath("out\legacy.ini"), dest.Path())
+            Assert.IsFalse(spec.HasExplicitName(dest))
+        Finally
+            commandLineHandler.cmdargs = previous
+        End Try
+    End Sub
+
+    <TestMethod>
+    Public Sub FileArgumentsCannotConsumeOptions()
+        Dim previous = commandLineHandler.cmdargs
+        Try
+            For Each pair In {New String() {"-1f", "-3f"}, New String() {"-2d", "-3f"},
+                              New String() {"-3d", "-nosave"}, New String() {"-3f", "-strict"},
+                              New String() {"-outputf", "-strict"}, New String() {"-outputd", "-s"}}
+                commandLineHandler.cmdargs = pair.ToList()
+                Dim dest As New iniFileChooser("untouched", "default.ini")
+                Dim spec As New CliArgSpec("test")
+                spec.WithFile(1, dest).WithFile(2, dest).WithFile(3, dest, "output")
+                Assert.ThrowsException(Of ArgumentException)(Sub() spec.Parse())
+                Assert.IsFalse(spec.HasExplicitName(dest))
+                Assert.AreEqual("untouched", dest.Dir)
+                Assert.AreEqual("default.ini", dest.Name)
+            Next
+        Finally
+            commandLineHandler.cmdargs = previous
+        End Try
+    End Sub
+
+    <TestMethod>
+    Public Sub DirectoryAloneCannotAuthorizeAnInPlaceSave()
+        Dim previous = commandLineHandler.cmdargs
+        Try
+            For Each folder In {"out", ".", "sub\out", "\out"}
+                Dim dest As New iniFileChooser("untouched", "default.ini")
+                Dim spec As New CliArgSpec("test")
+                spec.WithFile(3, dest)
+                commandLineHandler.cmdargs = New String() {"-3d", folder}.ToList()
+                spec.Parse()
+                Assert.AreEqual(Path.GetFullPath(folder.TrimStart("\"c)), Path.GetFullPath(dest.Dir))
+                Assert.IsFalse(spec.HasExplicitName(dest))
+                commandLineHandler.cmdargs = New String() {"-3f", "selected.ini"}.ToList()
+                spec.Parse()
+                Assert.AreEqual("selected.ini", dest.Name)
+                Assert.IsTrue(spec.HasExplicitName(dest))
+                commandLineHandler.cmdargs.Clear()
+                spec.Parse()
+                Assert.IsFalse(spec.HasExplicitName(dest))
+            Next
+        Finally
+            commandLineHandler.cmdargs = previous
+        End Try
+    End Sub
+
+    <TestMethod>
     Public Sub CCDefaultsKeepTheInputSeparate()
         Assert.AreEqual("ccleaner.ini", CCDebugFile2.InitName)
         Assert.AreEqual("ccleaner-debugged.ini", CCDebugFile3.InitName)

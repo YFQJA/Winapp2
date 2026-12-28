@@ -280,14 +280,22 @@ def cli_cases(root, tool):
     run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", "missing.ini", success=False)
     saved = cwd / "ccleaner-debugged.ini"
     require(settings.read_bytes() == original and b"[Options]" in saved.read_bytes(), "CC default")
-    before = saved.read_bytes()
+    expected = saved.read_bytes()
+    require(expected != original and b"A=2" in expected and b"Z=1" in expected, "CC output fixture")
+    saved.write_bytes(original)
+    before = original
     run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, success=False)
     require(saved.read_bytes() == before, "implicit overwrite")
     for flag in ("-3d", "-3f"):
         run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, flag, success=False)
         require(saved.read_bytes() == before, "missing output value authorized overwrite")
+    for args in (("-1f", "-3f"), ("-1d", "-3f"), ("-3f", "-nosave"),
+                 ("-1f", "-nosave", "-3f", saved.name), ("-3f", "-offline", saved.name),
+                 ("-3f", saved.name, "-3f", "other.ini")):
+        run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, *args, success=False)
+        require(saved.read_bytes() == before, "option used as a filename")
     run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, "-3f", saved.name)
-    require(b"[Options]" in saved.read_bytes(), "explicit in-place CC debug rejected")
+    require(saved.read_bytes() == expected, "explicit in-place CC debug did not save the expected output")
     blocked = cwd / "blocked.ini"
     blocked.mkdir()
     run(cwd, *cmd, "-ccdebug", "-noprune", "-3f", blocked.name, success=False)
@@ -302,8 +310,9 @@ def cli_cases(root, tool):
     (inputs / "valid.ini").write_text("[First]\nKey=1\n", encoding="utf-8")
     (inputs / "invalid.ini").write_bytes(original)
     run(cwd, *cmd, "-combine", "-strict", "-1d", r"\Inputs", "-3f", saved.name, success=False)
+    require(saved.read_bytes() == expected, "strict combine failure changed previous output")
     run(cwd, *cmd, "-browserbuilder", "-1d", r"\Inputs", "-2f", saved.name, success=False)
-    require(saved.read_bytes() == before, "partial result replaced output")
+    require(saved.read_bytes() == expected, "browser validation failure changed previous output")
     ambiguous = cwd / "pattern.ini"
     ambiguous.write_text("[Sample *]\nSection=Test\nDetectFile=%UserProfile%\\Documents\n"
                          "FileKey1=%UserProfile%\\Documents|*REMOVESELF\n", encoding="utf-8")

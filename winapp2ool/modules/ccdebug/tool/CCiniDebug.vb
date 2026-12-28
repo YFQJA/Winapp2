@@ -43,7 +43,6 @@ Module CCiniDebug
 
         initDefaultCCDBSettings()
 
-        Dim explicitTarget = cmdargs.Contains("-3f")
         Dim spec As New CliArgSpec("ccinidebug")
         spec.WithFlag("-noprune", Sub() PruneStaleEntries = Not PruneStaleEntries) _
             .WithFlag("-nosort", Sub() SortFileForOutput = Not SortFileForOutput) _
@@ -53,7 +52,7 @@ Module CCiniDebug
             .WithFile(3, CCDebugFile3) _
             .Parse()
 
-        initCCDebug(explicitTarget)
+        initCCDebug(spec.HasExplicitName(CCDebugFile3))
 
     End Sub
 

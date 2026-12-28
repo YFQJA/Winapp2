@@ -127,6 +127,7 @@ Public Module commandLineHandler
 
         Dim originalArgs = Environment.GetCommandLineArgs()
         cmdargs = ReconstructArgs(originalArgs)
+        CliArgSpec.ValidateFilePairs(cmdargs)
         Dim argStr = String.Join(",", cmdargs)
         gLog($"Found commandline args: {argStr}")
 
