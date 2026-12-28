@@ -85,11 +85,7 @@ Public Module CC7Patcher
                 Return False
             End If
             For Each key In section.Keys.Where(Function(k) k.typeIs("FileKey"))
-                Dim parts = key.PipeSplit
-                ' The published CC7 flavor includes directory-only paths. Do not invent a pattern.
-                If (parts.Length = 1 AndAlso Not parts(0).EndsWith("\", StringComparison.Ordinal)) OrElse
-                   parts.Length > 3 OrElse parts.Any(Function(p) String.IsNullOrWhiteSpace(p)) OrElse
-                   (parts.Length = 3 AndAlso Not {"RECURSE", "REMOVESELF"}.Contains(parts(2).ToUpperInvariant())) Then
+                If Not downloadr.IsCompleteFileKey(key.PipeSplit) Then
                     patchFailure($"Invalid FileKey in [{section.Name}]. Existing output kept.")
                     Return False
                 End If
@@ -126,7 +122,7 @@ Public Module CC7Patcher
                 Return
             End If
             winapp2Input = CC7PatcherFile1.Load(CC7PatcherModuleSettingsChanged, NameOf(CC7Patcher), NameOf(CC7PatcherFile1), NameOf(CC7PatcherModuleSettingsChanged))
-            If IO.Path.GetFullPath(CC7PatcherFile1.Path()).Equals(IO.Path.GetFullPath(CC7PatcherFile3.Path()), StringComparison.OrdinalIgnoreCase) Then
+            If AtomicFile.SamePath(CC7PatcherFile1.Path(), CC7PatcherFile3.Path()) Then
                 patchFailure("Refusing to overwrite the input winapp2.ini.")
                 Return
             End If

@@ -332,7 +332,7 @@ Public Module BrowserBuilder
     ' or create one of the optional correction files as an accidental future input.
     Private Function browserInputPath(dir As String, name As String) As String
         Dim source = IO.Path.GetFullPath(IO.Path.Combine(dir, name))
-        If source.Equals(IO.Path.GetFullPath(BuilderFile2.Path()), StringComparison.OrdinalIgnoreCase) Then
+        If AtomicFile.SamePath(source, BuilderFile2.Path()) Then
             Throw New IO.IOException($"Browser Builder output overlaps an input: {source}")
         End If
         Return source

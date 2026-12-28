@@ -202,11 +202,26 @@ Public Module updater
 
     Friend Sub InstallStagedTool(staged As String, running As String, launch As Action(Of String))
         Dim backup = running & "." & Guid.NewGuid().ToString("N") & ".bak"
+        Dim candidateId = AtomicFile.Identity(staged)
+        Dim candidateBytes = File.ReadAllBytes(staged)
         File.Replace(staged, running, backup)
         Try
             launch(running)
         Catch
-            File.Replace(backup, running, Nothing)
+            ' The old image may still be executing from the backup and cannot be moved.
+            ' Copy it through a fresh sibling, leaving the backup available for recovery.
+            AtomicFile.Write(running,
+                Sub(output)
+                    Using previous = File.OpenRead(backup)
+                        previous.CopyTo(output)
+                    End Using
+                End Sub,
+                Sub(restored)
+                    If Not Object.Equals(candidateId, AtomicFile.Identity(running)) OrElse
+                       Not File.ReadAllBytes(running).SequenceEqual(candidateBytes) Then
+                        Throw New IOException($"Update target changed during launch. Previous tool kept at {backup}")
+                    End If
+                End Sub)
             Throw
         End Try
     End Sub

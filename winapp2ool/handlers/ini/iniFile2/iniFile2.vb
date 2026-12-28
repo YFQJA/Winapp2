@@ -297,7 +297,11 @@ Public Class iniFile2
             ElseIf line.StartsWith(";", StringComparison.InvariantCulture) Then
                 _comments.Add(New iniComment2(line, lineNumber))
             ElseIf line.StartsWith("[", StringComparison.InvariantCulture) Then
-                Dim sectionName = line.TrimStart(CChar("[")).TrimEnd(CChar("]"))
+                Dim header = line.TrimEnd()
+                If Not header.EndsWith("]", StringComparison.Ordinal) Then
+                    Throw New InvalidDataException($"Unclosed section header in {Name} at line {lineNumber}.")
+                End If
+                Dim sectionName = header.TrimStart(CChar("[")).TrimEnd(CChar("]"))
                 If Contains(sectionName) Then
                     Throw New InvalidDataException($"Duplicate section [{sectionName}] in {Name} at line {lineNumber}. Refusing to discard its keys.")
                 End If

@@ -389,10 +389,11 @@ Public Class CliArgSpec
     Private Sub ApplyDirArg(flag As String,
                             file As iniFileChooser)
 
-        If cmdargs.Count < 2 Then Return
-
         Dim ind = cmdargs.IndexOf(flag)
-        If ind = -1 OrElse ind >= cmdargs.Count - 1 Then Return
+        If ind = -1 Then Return
+        If ind >= cmdargs.Count - 1 OrElse String.IsNullOrWhiteSpace(cmdargs(ind + 1)) Then
+            Throw New ArgumentException($"Missing value for {flag}.")
+        End If
 
         Dim arg = cmdargs(ind + 1)
         file.Dir = If(arg.StartsWith("\", StringComparison.InvariantCulture), Environment.CurrentDirectory, "")
@@ -430,10 +431,11 @@ Public Class CliArgSpec
     Private Sub ApplyFileArg(flag As String,
                              file As iniFileChooser)
 
-        If cmdargs.Count < 2 Then Return
-
         Dim ind = cmdargs.IndexOf(flag)
-        If ind = -1 OrElse ind >= cmdargs.Count - 1 Then Return
+        If ind = -1 Then Return
+        If ind >= cmdargs.Count - 1 OrElse String.IsNullOrWhiteSpace(cmdargs(ind + 1)) Then
+            Throw New ArgumentException($"Missing value for {flag}.")
+        End If
 
         Dim curArg = cmdargs(ind + 1)
         file.Name = curArg

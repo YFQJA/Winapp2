@@ -120,12 +120,15 @@ Public Class SafetyRegressionTests
         For Each invalid In {"", "<html>unavailable</html>", header & "2" & body,
                              header & "1" & body.TrimEnd(),
                              header & "1" & vbCrLf & "[Test *]" & vbCrLf & "Section=Test" & vbCrLf,
+                             header & "1" & body.Replace("[Test *]", "[Test *"),
+                             header & "1" & body.Replace("%Temp%|*.tmp", "no-pipe"),
+                             header & "1" & body.Replace("%Temp%|*.tmp", "%Temp%|  "),
                              header & "1" & body & "FileKey2=%Temp%|*|RECUR" & vbCrLf}
             File.WriteAllText(input, invalid)
             Assert.IsFalse(downloadr.download(target, url, prompt:=False, quietly:=True))
             Assert.AreEqual("original", File.ReadAllText(target.Path()))
         Next
-        File.WriteAllText(input, header & "1" & body)
+        File.WriteAllText(input, header & "1" & body & "FileKey2=%AppData%\Example\" & vbCrLf)
         Assert.IsTrue(downloadr.download(target, url, prompt:=False, quietly:=True), logger.toString())
         Assert.AreEqual(File.ReadAllText(input), File.ReadAllText(target.Path()))
         Dim backup = Directory.GetFiles(root, "*.bak").Single()
@@ -162,7 +165,35 @@ Public Class SafetyRegressionTests
                     Throw New IOException("simulated launch failure")
                 End Sub))
         Assert.AreEqual("old", File.ReadAllText(running))
-        Assert.AreEqual(1, Directory.GetFiles(root).Length)
+        Assert.AreEqual("old", File.ReadAllText(Directory.GetFiles(root, "*.bak").Single()))
+        Assert.AreEqual(2, Directory.GetFiles(root).Length)
+    End Sub
+
+    <TestMethod>
+    Public Sub FailedLaunchNeverRollsBackAnotherWritersFile()
+        For Each newIdentity As Boolean In {False, True}
+            Dim root = FreshDirectory()
+            Dim source = Path.Combine(root, "candidate.txt")
+            Dim running = Path.Combine(root, "selected.txt")
+            File.WriteAllText(source, "new")
+            File.WriteAllText(running, "old")
+            Dim failure = Assert.ThrowsException(Of IOException)(
+                Sub() updater.InstallStagedTool(source, running,
+                    Sub(target)
+                        If newIdentity Then
+                            ' Same bytes but a new file identity.
+                            File.WriteAllText(source, "new")
+                            File.Replace(source, target, Nothing)
+                        Else
+                            File.WriteAllText(target, "changed")
+                        End If
+                        Throw New IOException("simulated launch failure")
+                    End Sub))
+            StringAssert.Contains(failure.Message, "target changed")
+            Assert.AreEqual(If(newIdentity, "new", "changed"), File.ReadAllText(running))
+            Assert.AreEqual("old", File.ReadAllText(Directory.GetFiles(root, "*.bak").Single()))
+            Assert.AreEqual(2, Directory.GetFiles(root).Length)
+        Next
     End Sub
 
     <TestMethod>

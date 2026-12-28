@@ -1,14 +1,65 @@
 Option Strict On
 Imports System.IO
+Imports System.Runtime.InteropServices
+Imports Microsoft.Win32.SafeHandles
 
 ' Publish only after writing, closing and validating a private file on the same volume.
 Friend Module AtomicFile
 
+    ' Compare volume and file index instead of spellings. This also covers junctions,
+    ' short names and hard links without rejecting a separate output through a junction.
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure FileInformation
+        Public Attributes As UInteger
+        Public Created, Accessed, Written As ComTypes.FILETIME
+        Public Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow As UInteger
+    End Structure
+
+    <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
+    Private Function CreateFile(name As String, access As UInteger, share As FileShare,
+                                security As IntPtr, disposition As FileMode, flags As UInteger,
+                                template As IntPtr) As SafeFileHandle
+    End Function
+
+    <DllImport("kernel32.dll", SetLastError:=True)>
+    Private Function GetFileInformationByHandle(handle As SafeFileHandle, ByRef info As FileInformation) As Boolean
+    End Function
+
+    Friend Function Identity(name As String) As Tuple(Of UInteger, UInteger, UInteger)
+        Const openDirectory As UInteger = &H2000000UI ' FILE_FLAG_BACKUP_SEMANTICS
+        Using handle = CreateFile(name, 0UI, FileShare.ReadWrite Or FileShare.Delete,
+                                  IntPtr.Zero, FileMode.Open, openDirectory, IntPtr.Zero)
+            If handle.IsInvalid Then
+                Dim code = Marshal.GetLastWin32Error()
+                If code = 2 OrElse code = 3 Then Return Nothing
+                Throw New IOException($"Cannot identify {name}", New ComponentModel.Win32Exception(code))
+            End If
+            Dim info As New FileInformation
+            If Not GetFileInformationByHandle(handle, info) Then
+                Throw New IOException($"Cannot identify {name}", New ComponentModel.Win32Exception(Marshal.GetLastWin32Error()))
+            End If
+            Return Tuple.Create(info.Volume, info.IndexHigh, info.IndexLow)
+        End Using
+    End Function
+
+    Friend Function SamePath(first As String, second As String) As Boolean
+        Dim left = Path.GetFullPath(first), right = Path.GetFullPath(second)
+        Do
+            If String.Equals(left, right, StringComparison.OrdinalIgnoreCase) Then Return True
+            Dim firstId = Identity(left), secondId = Identity(right)
+            If firstId IsNot Nothing OrElse secondId IsNot Nothing Then Return Object.Equals(firstId, secondId)
+            ' Neither file exists yet. Protect optional inputs by comparing their parents.
+            If Not String.Equals(Path.GetFileName(left), Path.GetFileName(right), StringComparison.OrdinalIgnoreCase) Then Return False
+            left = Path.GetDirectoryName(left)
+            right = Path.GetDirectoryName(right)
+        Loop While left IsNot Nothing AndAlso right IsNot Nothing
+        Return False
+    End Function
+
     Friend Sub ProtectGeneratorInputs(destination As String, inputDirectory As String, ParamArray inputs As String())
         Dim target = Path.GetFullPath(destination)
-        Dim inputRoot = Path.GetFullPath(inputDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-        If Path.GetDirectoryName(target).TrimEnd(Path.DirectorySeparatorChar).Equals(inputRoot, StringComparison.OrdinalIgnoreCase) OrElse
-            inputs.Any(Function(source) Path.GetFullPath(source).Equals(target, StringComparison.OrdinalIgnoreCase)) Then
+        If SamePath(Path.GetDirectoryName(target), inputDirectory) OrElse
+            inputs.Any(Function(source) SamePath(source, target)) Then
             Throw New IOException($"Output overlaps generator inputs. Select a separate output directory: {target}")
         End If
     End Sub

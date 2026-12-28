@@ -243,7 +243,7 @@ Public Module Trim
         gLog($"{winapp2.Count} entries remain.")
 
         ' Print trim summary to the user
-        If DownloadFileToTrim AndAlso winapp2.Count = 0 Then
+        If winapp2.Count = 0 Then
             setNextMenuHeaderText("No matching rules. Existing file kept.", printColor:=ConsoleColor.Red)
             If IsCommandLineMode Then Environment.ExitCode = 1
             Return

@@ -151,6 +151,15 @@ def network_cases(root, tool):
     for output in ("trimmed.ini", "summary.txt", "patched.ini"):
         require((offline / output).stat().st_size > 0, output)
     require(b"Attempting to connect" not in (offline / "winapp2ool.log").read_bytes(), "local probe")
+    # No matches must not replace the original with a header-only file.
+    local = offline / "local.ini"
+    no_match = data.replace(str(offline).encode(), str(offline / "absent").encode())
+    local.write_bytes(no_match)
+    run(offline, *cmd, "-trim", "-1f", local.name, "-3f", local.name, success=False)
+    require(local.read_bytes() == no_match, "an empty local trim erased the input")
+    local.write_bytes(data)
+    run(offline, *cmd, "-trim", "-1f", local.name, "-3f", local.name)
+    require(b"[Local *]" in local.read_bytes(), "a valid in-place trim failed")
     print("Offline downloads refused without probing, local Trim, Diff and CC7 still work")
 
 
@@ -168,6 +177,7 @@ def cc7_and_browser_cases(root, tool):
     for rule_bytes, settings_bytes in (
             (None, original), (sample, None), (b"", original), (sample, b""),
             (b"broken text\n", original), (sample, b"broken text\n"),
+            (sample, original + b"[Unclosed\nKey=1\n"),
             (b"[Empty]\n", original), (sample, b"[Options]\ninvalid\n"),
             (b"[Invalid *]\nDetectFile=%TEMP%\n", original),
             (b"[Invalid *]\nFileKey1=no-pipe\n", original),
@@ -273,6 +283,11 @@ def cli_cases(root, tool):
     before = saved.read_bytes()
     run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, success=False)
     require(saved.read_bytes() == before, "implicit overwrite")
+    for flag in ("-3d", "-3f"):
+        run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, flag, success=False)
+        require(saved.read_bytes() == before, "missing output value authorized overwrite")
+    run(cwd, *cmd, "-ccdebug", "-noprune", "-2f", saved.name, "-3f", saved.name)
+    require(b"[Options]" in saved.read_bytes(), "explicit in-place CC debug rejected")
     blocked = cwd / "blocked.ini"
     blocked.mkdir()
     run(cwd, *cmd, "-ccdebug", "-noprune", "-3f", blocked.name, success=False)
@@ -296,6 +311,37 @@ def cli_cases(root, tool):
     result = ambiguous.read_text(encoding="utf-8-sig")
     require(r"Documents|*REMOVESELF" in result and "|*|REMOVESELF" not in result, "recursive expansion")
     print("CLI preservation, offline flag consumption, pattern safety and error codes passed")
+
+
+def junction_cases(root, tool):
+    cwd = root / "aliases"
+    folder = cwd / "inputs"
+    folder.mkdir(parents=True)
+    alias = cwd / "alias"
+    run(cwd, "pwsh", "-NoProfile", "-Command",
+        "New-Item -ItemType Junction -Path './alias' -Target (Get-Item -LiteralPath './inputs').FullName")
+    require(alias.samefile(folder), "junction unavailable")
+    cmd = [tool, "-s", "-offline"]
+    settings = folder / "ccleaner-debugged.ini"
+    settings.write_bytes(b"; preserve comments\n[Options]\nZ=1\nA=2\n")
+    rules = folder / "A.ini"
+    rules.write_bytes(b"[A *]\nLangSecRef=3024\nDetectFile=%Temp%\nFileKey1=%Temp%\\Test|*.tmp\n")
+    before = settings.read_bytes(), rules.read_bytes()
+    run(cwd, *cmd, "-ccdebug", "-noprune", "-2d", folder, "-2f", settings.name, "-3d", alias, success=False)
+    run(cwd, *cmd, "-cc7patcher", "-nodownload", "-1d", folder, "-1f", rules.name, "-2d", folder,
+        "-2f", settings.name, "-3d", alias, "-3f", rules.name, success=False)
+    for mode in ([], ["-split"]):
+        run(cwd, *cmd, "-entrybuilder", *mode, "-1d", folder, "-2d", alias, "-2f", rules.name, success=False)
+    require(before == (settings.read_bytes(), rules.read_bytes()), "input changed through a junction")
+    for name in ("chromium.ini", "gecko.ini"):
+        shutil.copy2(REPO / "Assembler/BrowserBuilder" / name, folder / name)
+    browser = [*cmd, "-browserbuilder", "-1d", folder, "-2d", alias, "-2f"]
+    files = {p.name: p.read_bytes() for p in folder.iterdir()}
+    for name in ("chromium.ini", "browser_additions.ini"):
+        run(cwd, *browser, name, success=False)
+    require(files == {p.name: p.read_bytes() for p in folder.iterdir()}, "aliased browser input changed")
+    run(cwd, *browser, "separate.ini")
+    require((folder / "separate.ini").stat().st_size > 0, "distinct output through junction rejected")
 
 
 def build_cases(root, tool):
@@ -344,4 +390,5 @@ if __name__ == "__main__":
     cc7_and_browser_cases(root, tool)
     generator_cases(root, tool)
     cli_cases(root, tool)
+    junction_cases(root, tool)
     build_cases(root, tool)

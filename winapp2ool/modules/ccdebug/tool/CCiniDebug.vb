@@ -114,13 +114,13 @@ Module CCiniDebug
     Friend Function ConfirmCCOutput(output As String, loadedInput As iniFile2,
                                     loadedReference As iniFile2, authorizedInput As String) As Boolean
         Dim outputPath = IO.Path.GetFullPath(output)
-        If loadedReference IsNot Nothing AndAlso outputPath.Equals(IO.Path.GetFullPath(loadedReference.Path()), StringComparison.OrdinalIgnoreCase) Then
+        If loadedReference IsNot Nothing AndAlso AtomicFile.SamePath(outputPath, loadedReference.Path()) Then
             Throw New IO.IOException($"Refusing to overwrite the Winapp2 reference file: {outputPath}")
         End If
-        If Not outputPath.Equals(IO.Path.GetFullPath(loadedInput.Path()), StringComparison.OrdinalIgnoreCase) Then Return True
+        If Not AtomicFile.SamePath(outputPath, loadedInput.Path()) Then Return True
         If outputPath.Equals(authorizedInput, StringComparison.OrdinalIgnoreCase) Then Return True
         If IsCommandLineMode OrElse SuppressOutput Then
-            Throw New IO.IOException("Save target matches the loaded input. Specify both input and output explicitly to overwrite it.")
+            Throw New IO.IOException("Save target matches the loaded input. Specify the output filename explicitly with -3f to overwrite the selected input.")
         End If
         Console.Write($"Overwrite {outputPath}? [y/N] ")
         Return String.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase)

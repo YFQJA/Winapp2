@@ -83,6 +83,13 @@ Module downloadr
         If received <= 0 OrElse Not complete Then Throw New InvalidDataException("Empty or incomplete download.")
     End Sub
 
+    ' All seven published flavors include directory-only paths ending in a backslash.
+    Friend Function IsCompleteFileKey(parts As String()) As Boolean
+        If parts.Length > 3 OrElse parts.Any(Function(p) String.IsNullOrWhiteSpace(p)) Then Return False
+        If parts.Length = 1 Then Return parts(0).EndsWith("\", StringComparison.Ordinal)
+        Return parts.Length = 2 OrElse {"RECURSE", "REMOVESELF"}.Contains(parts(2).ToUpperInvariant())
+    End Function
+
     Friend Sub ValidateDownload(source As Uri, staged As String)
         Select Case Path.GetExtension(source.AbsolutePath).ToLowerInvariant()
             Case ".ini", ".rules"
@@ -106,9 +113,7 @@ Module downloadr
                             Throw New InvalidDataException($"Incomplete Winapp2 section: {section.Name}")
                         End If
                         For Each key In section.Keys.Where(Function(k) k.typeIs("FileKey"))
-                            Dim parts = key.PipeSplit
-                            If parts.Length > 3 OrElse parts.Any(Function(p) p.Length = 0) OrElse
-                               (parts.Length = 3 AndAlso parts(2) <> "RECURSE" AndAlso parts(2) <> "REMOVESELF") Then
+                            If Not IsCompleteFileKey(key.PipeSplit) Then
                                 Throw New InvalidDataException($"Incomplete FileKey in {section.Name}")
                             End If
                         Next
