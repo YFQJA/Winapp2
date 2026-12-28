@@ -14,7 +14,7 @@ Imports System.Runtime.InteropServices
 ' Review the values of the assembly attributes
 
 <Assembly: AssemblyTitle("winapp2ool.exe")>
-<Assembly: AssemblyDescription("A multitool for use with winapp2.ini")>
+<Assembly: AssemblyDescription("A multitool for use with winapp2.ini [atomic-output-v1]")>
 <Assembly: AssemblyCompany("https://github.com/MoscaDotTo/Winapp2")>
 <Assembly: AssemblyProduct("winapp2ool")>
 <Assembly: AssemblyCopyright("Hazel Ward ©  2018-2026")>
