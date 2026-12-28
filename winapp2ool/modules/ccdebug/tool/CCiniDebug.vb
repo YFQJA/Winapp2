@@ -43,6 +43,7 @@ Module CCiniDebug
 
         initDefaultCCDBSettings()
 
+        Dim explicitTarget = cmdargs.Contains("-3f")
         Dim spec As New CliArgSpec("ccinidebug")
         spec.WithFlag("-noprune", Sub() PruneStaleEntries = Not PruneStaleEntries) _
             .WithFlag("-nosort", Sub() SortFileForOutput = Not SortFileForOutput) _
@@ -52,7 +53,7 @@ Module CCiniDebug
             .WithFile(3, CCDebugFile3) _
             .Parse()
 
-        initCCDebug()
+        initCCDebug(explicitTarget)
 
     End Sub
 
@@ -60,7 +61,9 @@ Module CCiniDebug
     ''' Loads and analyzes <c> ccleaner.ini </c>, pruning orphaned entries and sorting if enabled,
     ''' then displays the results.
     ''' </summary>
-    Public Sub initCCDebug()
+    Public Sub initCCDebug(Optional explicitTarget As Boolean = False)
+
+        Dim authorizedInput = If(explicitTarget, IO.Path.GetFullPath(CCDebugFile2.Path()), Nothing)
 
         Dim ccIni = CCDebugFile2.Load(CCDBSettingsChanged, NameOf(CCiniDebug), NameOf(CCDebugFile2), NameOf(CCDBSettingsChanged))
         If Not enforceFileHasContent(ccIni) Then Return
@@ -74,6 +77,8 @@ Module CCiniDebug
 
         End If
 
+        ' Load can open a chooser and change either input. Check the objects actually read.
+        If SaveDebuggedFile AndAlso Not ConfirmCCOutput(CCDebugFile3.Path(), ccIni, winapp2, authorizedInput) Then Return
         Dim orphans As List(Of String)
 
         Using gLogScope($"Analyzing {CCDebugFile2.Name}")
@@ -105,6 +110,21 @@ Module CCiniDebug
         crk()
 
     End Sub
+
+    Friend Function ConfirmCCOutput(output As String, loadedInput As iniFile2,
+                                    loadedReference As iniFile2, authorizedInput As String) As Boolean
+        Dim outputPath = IO.Path.GetFullPath(output)
+        If loadedReference IsNot Nothing AndAlso outputPath.Equals(IO.Path.GetFullPath(loadedReference.Path()), StringComparison.OrdinalIgnoreCase) Then
+            Throw New IO.IOException($"Refusing to overwrite the Winapp2 reference file: {outputPath}")
+        End If
+        If Not outputPath.Equals(IO.Path.GetFullPath(loadedInput.Path()), StringComparison.OrdinalIgnoreCase) Then Return True
+        If outputPath.Equals(authorizedInput, StringComparison.OrdinalIgnoreCase) Then Return True
+        If IsCommandLineMode OrElse SuppressOutput Then
+            Throw New IO.IOException("Save target matches the loaded input. Specify both input and output explicitly to overwrite it.")
+        End If
+        Console.Write($"Overwrite {outputPath}? [y/N] ")
+        Return String.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase)
+    End Function
 
     ''' <summary>
     ''' Prunes, sorts, and saves ccleaner.ini using the given loaded files.

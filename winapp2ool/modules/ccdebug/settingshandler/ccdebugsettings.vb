@@ -37,10 +37,9 @@ Public Module ccdebugsettings
     ''' <summary>
     ''' Holds the path for the debugged file that will be saved to disk.
     ''' Defaults to <c> ccleaner-debugged.ini </c> in the current directory
-    ''' <br /> Default: <c> ccleaner.ini </c>
-    ''' <br /> Default rename: <c> ccleaner-debugged.ini </c>
+    ''' <br /> Alternate name for explicit in-place saves: <c> ccleaner.ini </c>
     ''' </summary>
-    Public Property CCDebugFile3 As iniFileChooser = New iniFileChooser(Environment.CurrentDirectory, "ccleaner.ini", "ccleaner-debugged.ini", mustExist:=False)
+    Public Property CCDebugFile3 As iniFileChooser = New iniFileChooser(Environment.CurrentDirectory, "ccleaner-debugged.ini", "ccleaner.ini", mustExist:=False)
 
     ''' <summary>
     ''' Indicates that stale winapp2.ini entries should be pruned from ccleaner.ini
