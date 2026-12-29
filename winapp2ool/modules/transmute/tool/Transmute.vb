@@ -1177,7 +1177,18 @@ Public Module Transmute
         For Each section In file
             For Each key In section.Keys
                 If key.typeIs("Error") OrElse String.IsNullOrWhiteSpace(key.Value) Then Continue For
-                If Not winapp OrElse key.typeIs("FileKey", True) OrElse key.typeIs("RegKey", True) Then Return True
+                If Not winapp Then Return True
+                ' KeyType strips all digits, including misplaced ones inside a name.
+                If Not key.Name.StartsWith(key.KeyType, StringComparison.Ordinal) Then Continue For
+                If key.typeIs("FileKey", True) Then
+                    Dim entry As New fileKeyParams2(key.Value)
+                    If Not String.IsNullOrWhiteSpace(entry.Path) AndAlso
+                       entry.Patterns.Any(Function(pattern) Not String.IsNullOrWhiteSpace(pattern)) Then Return True
+                ElseIf key.typeIs("RegKey", True) Then
+                    Dim entry As New regKeyParams2(key.Value)
+                    If entry.HasValidRoot AndAlso
+                       entry.Path.Substring(entry.Root.Length).Split("\"c).Any(Function(part) Not String.IsNullOrWhiteSpace(part)) Then Return True
+                End If
             Next
         Next
         Return False

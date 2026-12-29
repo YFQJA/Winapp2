@@ -271,6 +271,20 @@ def flavor_cases(root, tool):
                    ["-1f", "old.ini", "-4f", "clear.ini"]]
         if not flags:
             invalid.append(["-1f", "old.ini", "-4f", "action.ini"])
+            # A nonempty key is not enough to replace the last usable rule.
+            for i, action in enumerate((
+                r"FileKey1=|*.tmp", r"FileKey1=%Temp%\Fixture|;;|RECURSE",
+                r"F1ileKey=%Temp%\Fixture|*.tmp", r"RegKey1=|Value",
+                r"RegKey1=HKCU\|Value", r"RegKey1=Unknown\Fixture",
+            )):
+                bad = f"invalid-{i}.ini"
+                (cwd / bad).write_text("[New *]\n" + action + "\n", encoding="utf-8")
+                invalid.append(["-1f", "old.ini", "-3f", "drop.ini", "-8f", bad])
+            reg = b"[Registry *]\nregkey1=HKCU\\Software\\Fixture|Value\n"
+            (cwd / "registry.ini").write_bytes(reg)
+            run(cwd, *cmd, "-1f", "old.ini", "-3f", "drop.ini", "-8f", "registry.ini")
+            require(b"hkcu\\software\\fixture|value" in target.read_bytes().lower(),
+                    "registry-only replacement was lost")
         else:
             run(cwd, *cmd, "-1f", "old.ini", "-4f", "action.ini")
             require(b"DetectFile=" in target.read_bytes() and b"FileKey1=" not in target.read_bytes(),
