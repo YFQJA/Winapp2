@@ -1,0 +1,9 @@
+# The generator emits CRLF. The drift check compares checked-out entries byte for byte.
+/Assembler/Entries/**/*.ini text eol=crlf
+/Non-CCleaner/*/Winapp2.ini text eol=crlf
+/Non-CCleaner/SystemNinja/Winapp2.rules text eol=crlf
+/Non-CCleaner/**/diff.txt text eol=crlf
+/diff.txt text eol=crlf
+# These two published blobs already contain CRLF in Git.
+/Winapp2.ini -text whitespace=cr-at-eol
+/Non-CCleaner/Winapp2.ini -text whitespace=cr-at-eol

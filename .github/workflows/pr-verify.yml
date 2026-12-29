@@ -76,6 +76,11 @@ jobs:
             git fetch --no-tags origin "$env:HEAD_SHA"
           }
 
+      - name: Set up MSBuild for older baselines
+        uses: microsoft/setup-msbuild@v2
+      - name: Set up NuGet for older baselines
+        uses: NuGet/setup-nuget@v2
+
       - name: Build baseline, merge PR, build again, write report
         shell: pwsh
         run: |
@@ -84,9 +89,9 @@ jobs:
             -HeadSha $env:HEAD_SHA `
             -PrNumber $env:PR_NUMBER `
             -ReportDir "$env:RUNNER_TEMP/pr-verify-report"
+          exit $LASTEXITCODE
 
-      # Always upload -- a broken PR build is a *successful* verification whose
-      # outcome (status.txt) the comment job needs. Only a harness crash fails here.
+      # A failed check still needs a report for the workflow_run comment job.
       - name: Upload report bundle
         if: always()
         uses: actions/upload-artifact@v4
