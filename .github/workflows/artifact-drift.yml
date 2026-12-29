@@ -112,7 +112,7 @@ jobs:
         working-directory: Assembler
         run: |
           if (-not (Test-Path 'winapp2ool.exe')) { throw 'winapp2ool.exe missing from Assembler -- the committed Release build should stage it there' }
-          pwsh -File './build winapp2.ps1' -Verify
+          pwsh -File './build winapp2.ps1' -Verify -ToolPath '.\winapp2ool.exe'
           exit $LASTEXITCODE
 
       # On any failure, keep the drift scratch and the flushed diagnostic log

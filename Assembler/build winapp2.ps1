@@ -3,7 +3,7 @@
     Builds winapp2.ini and its various flavors using winapp2ool.
 
 .DESCRIPTION
-    This script requires a winapp2ool build with atomic-output-v1 support.
+    Requires atomic-output-v1 and nonempty-flavor-v1 in the same winapp2ool build.
     Creates backups, regenerates the committed build artifacts under Entries\
     (base entries from EntryBuilder sources, browser entries into Entries\Browsers,
     UWP entries into Entries\UWP), merges them with a single strict-mode Combine
@@ -67,7 +67,8 @@ function Write-ErrorMsg {
 function Test-ToolCapability {
     param([string]$Path)
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
-    return $info.Comments -and $info.Comments.Contains('[atomic-output-v1]')
+    return $info.Comments -and $info.Comments.Contains('[atomic-output-v1]') -and
+        $info.Comments.Contains('[nonempty-flavor-v1]')
 }
 
 function Find-Winapp2ool {

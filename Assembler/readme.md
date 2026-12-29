@@ -6,13 +6,20 @@ This folder contains the build script for Winapp2.ini and everything required by
 
 ### Building Winapp2.ini 
 
-Use a tool built from the current source. In a Visual Studio developer shell with NuGet and the .NET Framework 4.8 developer pack, run these commands from the repository root.
+For a trusted, clean Windows checkout, run the following from the repository root. The first command checks the generated entries. The second rebuilds all seven local rule sets.
+
+    pwsh -NoProfile -File ".\Assembler\build winapp2.ps1" -Verify
+    pwsh -NoProfile -File ".\Assembler\build winapp2.ps1"
+
+To build your own tool in a Visual Studio developer shell with NuGet and the .NET Framework 4.8 developer pack, run these commands from the repository root.
 
     nuget restore winapp2ool\winapp2ool.sln -NonInteractive
     msbuild winapp2ool\winapp2ool.vbproj /p:Configuration=Release /p:PostBuildEvent=
     pwsh -File ".\Assembler\build winapp2.ps1" -ToolPath ".\winapp2ool\bin\Release\winapp2ool.exe"
 
-The build requires atomic-output-v1 support and skips incompatible binaries, including older executables shipped in a checkout. Only an explicit -LegacyComparison with -ToolPath and -GenerateTo may run an older generator in an isolated directory. This capability check does not authenticate a binary. Use a trusted build.
+The generator must support both atomic-output-v1 and nonempty-flavor-v1. A published flavor requires a base and a result with at least one populated key. A Winapp result must retain at least one FileKey or RegKey. Use -nowinapp for plain INI settings. A correction can remove every original section if the additions pass supplies a replacement. Only an explicit -LegacyComparison with -ToolPath and -GenerateTo may run an older generator in an isolated directory. Capability markers do not authenticate a binary. Use a trusted build.
+
+Use Non-CCleaner/FluentCleaner/Winapp2.ini with FluentCleaner. Its Miranda chat history entry starts unchecked. Existing saved selections take precedence, so review them before running. The client may ship a separate database. Rebuilding this repository does not update an installed client.
 
 The build publishes only after all flavors succeed. On failure, the previous releases stay in place and the log identifies the retained workspace. Use a new destination for -GenerateTo and keep existing files in that directory untouched.
 

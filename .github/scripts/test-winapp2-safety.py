@@ -41,7 +41,8 @@ def sections(lines):
 
 def check_scope(entries):
     for absent in ("Multi Password Recovery", "NT Registry Optimizer", "Registry Corrector",
-                   "Vizzed Retro Game Room"):
+                   "Vizzed Retro Game Room", "Baldur's Gate II: Enhanced Edition", "Breevy",
+                   "FreeCommander XE", "Hulubulu Advanced Renamer", "PhraseExpress", "TEdit"):
         require(f"[{absent} *]" not in entries, absent)
     for keep in ("Notepad++ - Backups & Unsaved Files", "Spybot Search and Destroy Backups",
                  "Xara WebDesigner Backups"):
@@ -66,6 +67,21 @@ def check_scope(entries):
         "Samsung Kies": (r"\backup|",),
         "Tipard Total Media Converter": (r"\tipard *|",),
         "Tipard Video Converter": (r"\tipard *|",),
+        "Apowersoft Photo Viewer": (r"\screenshots|",),
+        "BlueStacks": ("_screenshot_",),
+        "CyberLink PowerDirector": (r"\autosave|", "snapshot(", r"\mytitles|"),
+        "Driver Cleaner.NET": (r"\backup|",),
+        "DriverMax": (r"\backup|",),
+        "DVD-Ranger": (r"\screenshots|",),
+        "Dying Light": (r"\screenshots|",),
+        "Foobar2000": (r"\autobackup|",),
+        "Garmin Express": (r"\backups",),
+        "Hearts of Iron IV": (r"\_backup_",),
+        "Jetbrains IntelliJ IDEA": (r"\localhistory|",),
+        "Jetbrains WebStorm": (r"\localhistory|",),
+        "Kingsoft Office": (r"\backup|", "*.bak"),
+        "MAGIX ACID Pro": ("*.bak",),
+        "Rainlendar 2": (r"\backups|",),
     }
     for name in ("Microsoft PC Manager", "Microsoft Outlook For Windows"):
         forbidden[name] = ("login data*", "cookies*", r"\sessions|", "bookmarks.bak", "autofill*")
@@ -84,7 +100,12 @@ def inspect_rules(root):
     require(len(rules) == 7, rules)
     for rule in rules:
         lines = rule.read_text(encoding="utf-8-sig").splitlines()
-        check_scope(sections(lines))
+        entries = sections(lines)
+        check_scope(entries)
+        chat = entries["[Miranda IM Chat Logs *]"]
+        require(any(x.startswith("warning=") and "chat history" in x for x in chat), rule)
+        if rule.parent.name == "FluentCleaner":
+            require([x for x in chat if x.startswith("default=")] == ["default=false"], chat)
         active = [line.lower() for line in lines if not line.startswith(";")]
         count = sum(line.startswith("[") for line in active)
         require(count > 0 and int(lines[1].split(":")[-1].replace(",", "")) == count, rule)
@@ -229,6 +250,56 @@ def cc7_and_browser_cases(root, tool):
     require(count > 0 and count == int(built[0].split(":")[-1].replace(",", "")), "invalid browser output")
     require(all((folder / name).read_bytes() == data for name, data in saved.items()), "input drift")
     print(f"Invalid CC7 inputs refused, valid settings preserved, eight browser inputs protected, {count} entries")
+
+
+def flavor_cases(root, tool):
+    cwd = root / "flavors"
+    cwd.mkdir()
+    original = b"[Old *]\nLangSecRef=3021\nDetectFile=%Temp%\nFileKey1=%Temp%\\Fixture|*.tmp\n"
+    (cwd / "old.ini").write_bytes(original)
+    (cwd / "empty.ini").write_bytes(b"; no sections\n")
+    (cwd / "drop.ini").write_bytes(b"[Old *]\n")
+    (cwd / "header.ini").write_bytes(b"[Replacement *]\n; no keys\n")
+    (cwd / "clear.ini").write_bytes(original)
+    (cwd / "action.ini").write_bytes(b"[Old *]\nFileKey1=x\n")
+    (cwd / "add.ini").write_bytes(original.replace(b"Old", b"New"))
+    target = cwd / "result.ini"
+    for flags in ([], ["-nowinapp"]):
+        cmd = [tool, "-s", "-offline", "-flavorize", *flags, "-2f", target.name]
+        invalid = [["-1f", "empty.ini"], ["-1f", "header.ini"], ["-1f", "old.ini", "-3f", "drop.ini"],
+                   ["-1f", "old.ini", "-3f", "drop.ini", "-8f", "header.ini"],
+                   ["-1f", "old.ini", "-4f", "clear.ini"]]
+        if not flags:
+            invalid.append(["-1f", "old.ini", "-4f", "action.ini"])
+            # A nonempty key is not enough to replace the last usable rule.
+            for i, action in enumerate((
+                r"FileKey1=|*.tmp", r"FileKey1=%Temp%\Fixture|;;|RECURSE",
+                r"F1ileKey=%Temp%\Fixture|*.tmp", r"RegKey1=|Value",
+                r"RegKey1=HKCU\|Value", r"RegKey1=Unknown\Fixture",
+            )):
+                bad = f"invalid-{i}.ini"
+                (cwd / bad).write_text("[New *]\n" + action + "\n", encoding="utf-8")
+                invalid.append(["-1f", "old.ini", "-3f", "drop.ini", "-8f", bad])
+            reg = b"[Registry *]\nregkey1=HKCU\\Software\\Fixture|Value\n"
+            (cwd / "registry.ini").write_bytes(reg)
+            run(cwd, *cmd, "-1f", "old.ini", "-3f", "drop.ini", "-8f", "registry.ini")
+            require(b"hkcu\\software\\fixture|value" in target.read_bytes().lower(),
+                    "registry-only replacement was lost")
+        else:
+            run(cwd, *cmd, "-1f", "old.ini", "-4f", "action.ini")
+            require(b"DetectFile=" in target.read_bytes() and b"FileKey1=" not in target.read_bytes(),
+                    "plain INI should allow settings without actions")
+        for args in invalid:
+            target.write_bytes(b"preserve me")
+            run(cwd, *cmd, *args, success=False)
+            require(target.read_bytes() == b"preserve me", (flags, args))
+        run(cwd, *cmd, "-1f", "old.ini", "-3f", "drop.ini", "-8f", "add.ini")
+        result = sections(target.read_text(encoding="utf-8-sig").splitlines())
+        require(list(result) == ["[New *]"] and r"filekey1=%temp%\fixture|*.tmp" in result["[New *]"],
+                (flags, result))
+        run(cwd, *cmd, "-1f", "old.ini", "-8f", "empty.ini")
+        require(b"[Old *]" in target.read_bytes(), "empty optional correction changed the base")
+    require((cwd / "old.ini").read_bytes() == original, "flavorization changed its input")
 
 
 def generator_cases(root, tool):
@@ -397,6 +468,7 @@ if __name__ == "__main__":
     print("Test evidence", root, flush=True)
     network_cases(root, tool)
     cc7_and_browser_cases(root, tool)
+    flavor_cases(root, tool)
     generator_cases(root, tool)
     cli_cases(root, tool)
     junction_cases(root, tool)

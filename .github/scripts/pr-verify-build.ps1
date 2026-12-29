@@ -27,9 +27,8 @@
     build transcripts, and the collected diff.txt files.
 
 .NOTES
-    Always exits 0 on a completed verification (including a broken PR build)
-    the outcome lives in status.txt so the downstream comment job always fires.
-    A nonzero exit means the harness failed.
+    Only a successful comparison exits 0. The report is uploaded on either
+    outcome so the separate comment workflow can explain the failing stage.
 #>
 
 [CmdletBinding()]
@@ -87,13 +86,35 @@ function Invoke-Git {
 function Invoke-Build {
     # Run the committed build script as a child process from Assembler so its
     # `exit N` propagates cleanly; capture the console transcript for the report.
-    param([string]$TranscriptPath)
+    param([string]$TranscriptPath, [switch]$Baseline)
     Push-Location $Assembler
     try {
+        $toolArgs = @()
+        $requiresAtomic = Select-String -LiteralPath $BuildScript -SimpleMatch 'atomic-output-v1' -Quiet
+        if ($requiresAtomic) {
+            $tool = $Exe
+            # A base revision can require atomic writes but still ship a pre-guard binary.
+            # Build its own source in that checkout. Never borrow an executable from the PR.
+            if ($Baseline -and [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).Comments -notlike '*atomic-output-v1*') {
+                $buildFolder = 'bin\PrBase-' + [guid]::NewGuid().ToString('N')
+                $tool = Join-Path $RepoRoot "winapp2ool\$buildFolder\winapp2ool.exe"
+                & nuget restore '..\winapp2ool\winapp2ool.sln' -NonInteractive *>&1 |
+                    Tee-Object -FilePath $TranscriptPath | Out-Host
+                if ($LASTEXITCODE -ne 0) { return $LASTEXITCODE }
+                & msbuild '..\winapp2ool\winapp2ool.vbproj' /t:Rebuild /p:Configuration=Release "/p:OutputPath=$buildFolder" /p:PostBuildEvent= /v:minimal /nologo *>&1 |
+                    Tee-Object -FilePath $TranscriptPath -Append | Out-Host
+                if ($LASTEXITCODE -ne 0) { return $LASTEXITCODE }
+                if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw 'Baseline build produced no generator' }
+            }
+            $toolArgs = @('-ToolPath', $tool)
+        }
         # Tee to the transcript for the report; Out-Host keeps the passthrough copy
         # off the pipeline so only the exit code is returned (see Invoke-Git).
-        & pwsh -NoProfile -File $BuildScript *>&1 | Tee-Object -FilePath $TranscriptPath | Out-Host
+        & pwsh -NoProfile -File $BuildScript @toolArgs *>&1 | Tee-Object -FilePath $TranscriptPath -Append | Out-Host
         return $LASTEXITCODE
+    } catch {
+        $_.ToString() | Tee-Object -FilePath $TranscriptPath -Append | Out-Host
+        return 1
     } finally {
         Pop-Location
     }
@@ -101,16 +122,33 @@ function Invoke-Build {
 
 function Complete-Verification {
     # Write status + report body, copy the winapp2ool log if present, and stop.
-    # ExitCode stays 0 for every verdict about the PR itself (including a broken PR
-    # build) so the comment job treats the run as a completed verification. Pass 1
-    # only when the harness -- not the PR -- is what failed, so the run goes red.
-    param([string]$Status, [string]$ReportMarkdown, [int]$ExitCode = 0)
+    param([string]$Status, [string]$ReportMarkdown)
     Set-Content -Path (Join-Path $ReportDir 'status.txt') -Value $Status -NoNewline
     Set-Content -Path (Join-Path $ReportDir 'report.md') -Value $ReportMarkdown
     $log = Join-Path $Assembler 'winapp2ool.log'
     if (Test-Path $log) { Copy-Item $log (Join-Path $ReportDir 'winapp2ool.log') -Force }
     Write-Host "PR-verify status: $Status"
-    exit $ExitCode
+    if ($Status -ceq 'success') { exit 0 }
+    exit 1
+}
+
+function Get-VerifiedDiff {
+    param([string]$Previous, [string]$Current, [string]$DiffPath)
+    foreach ($file in @($Previous, $Current)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+            throw "Missing or empty comparison input: $file"
+        }
+    }
+    # A no-op build leaves the published file untouched, including its date.
+    if ((Get-FileHash -LiteralPath $Previous).Hash -eq (Get-FileHash -LiteralPath $Current).Hash) {
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath $DiffPath -PathType Leaf)) {
+        throw "Changed output without a changelog: $Current"
+    }
+    $content = Get-Content -LiteralPath $DiffPath -Raw
+    if ([string]::IsNullOrWhiteSpace($content)) { throw "Empty changelog: $DiffPath" }
+    return $content
 }
 
 function Get-Tail {
@@ -127,7 +165,7 @@ Invoke-Git clean -fdx | Out-Null
 
 $baselineTranscript = Join-Path $ReportDir 'baseline-build.log'
 Write-Host ">> Baseline build (master)"
-if ((Invoke-Build -TranscriptPath $baselineTranscript) -ne 0) {
+if ((Invoke-Build -TranscriptPath $baselineTranscript -Baseline) -ne 0) {
     $body = @"
 🛠 **Baseline build of master failed.**
 
@@ -143,16 +181,17 @@ $(Get-Tail $baselineTranscript)
     Complete-Verification -Status 'baseline_failed' -ReportMarkdown $body
 }
 
-# --- 2. Preserve the six baseline outputs ----------------------------------------
+# --- 2. Preserve the seven baseline outputs --------------------------------------
 $baselineSave = Join-Path $ReportDir '_baseline'
-New-Item -ItemType Directory -Force -Path $baselineSave | Out-Null
+New-Item -ItemType Directory -Path $baselineSave | Out-Null
 foreach ($o in $Outputs) {
     $src = Join-Path $RepoRoot $o.Output
-    if (Test-Path $src) {
-        $dst = Join-Path $baselineSave $o.Output
-        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-        Copy-Item $src $dst -Force
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or (Get-Item -LiteralPath $src).Length -eq 0) {
+        Complete-Verification -Status 'baseline_failed' -ReportMarkdown "Missing baseline output for $($o.Flavor)."
     }
+    $dst = Join-Path $baselineSave $o.Output
+    New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst
 }
 
 # --- 3. Clean, then merge the PR head --------------------------------------------
@@ -196,16 +235,19 @@ than something wrong with the PR. A maintainer needs to look at the run.
 $($mergeOutput.Trim())
 ``````
 "@
-    Complete-Verification -Status 'merge_failed' -ReportMarkdown $body -ExitCode 1
+    Complete-Verification -Status 'merge_failed' -ReportMarkdown $body
 }
 
 # --- 4. Restore baselines so build #2 diffs against master ------------------------
 foreach ($o in $Outputs) {
     $saved = Join-Path $baselineSave $o.Output
-    if (Test-Path $saved) {
-        $dst = Join-Path $RepoRoot $o.Output
-        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-        Copy-Item $saved $dst -Force
+    $dst = Join-Path $RepoRoot $o.Output
+    New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+    Copy-Item -LiteralPath $saved -Destination $dst -Force
+    # Keep committed changelogs apart from the ones produced by this run.
+    $oldDiff = Join-Path $RepoRoot $o.Diff
+    if (Test-Path -LiteralPath $oldDiff -PathType Leaf) {
+        Move-Item -LiteralPath $oldDiff -Destination (Join-Path $baselineSave $o.Diff)
     }
 }
 
@@ -214,9 +256,8 @@ $mergedTranscript = Join-Path $ReportDir 'merged-build.log'
 Write-Host ">> Post-merge build (PR applied)"
 if ((Invoke-Build -TranscriptPath $mergedTranscript) -ne 0) {
     # The last ">>" step line in the transcript names the stage that was running.
-    $lastStep = (Select-String -Path $mergedTranscript -Pattern '^>>\s*(.+)$' |
-                 Select-Object -Last 1).Matches.Groups[1].Value
-    if (-not $lastStep) { $lastStep = '(unknown stage)' }
+    $last = Select-String -LiteralPath $mergedTranscript -Pattern '^>>\s*(.+)$' | Select-Object -Last 1
+    $lastStep = if ($last) { $last.Matches[0].Groups[1].Value } else { 'generator startup' }
     $body = @"
 **This PR breaks the winapp2.ini build.**
 
@@ -239,21 +280,26 @@ $(Get-Tail (Join-Path $Assembler 'winapp2ool.log'))
 
 # --- 6. Success: collect diffs ----------------------------------------------------
 $diffsDir = Join-Path $ReportDir 'diffs'
-New-Item -ItemType Directory -Force -Path $diffsDir | Out-Null
+New-Item -ItemType Directory -Path $diffsDir | Out-Null
 
 $baseDiffText = $null
 $flavorLines = New-Object System.Collections.Generic.List[string]
 foreach ($o in $Outputs) {
     $diffPath = Join-Path $RepoRoot $o.Diff
-    if (-not (Test-Path $diffPath)) { continue }
-    Copy-Item $diffPath (Join-Path $diffsDir ("{0}-diff.txt" -f $o.Flavor)) -Force
-    $content = Get-Content $diffPath -Raw
+    try {
+        $content = Get-VerifiedDiff -Previous (Join-Path $baselineSave $o.Output) -Current (Join-Path $RepoRoot $o.Output) -DiffPath $diffPath
+    } catch {
+        Complete-Verification -Status 'comparison_failed' -ReportMarkdown "Cannot verify the $($o.Flavor) comparison. $($_.Exception.Message)"
+    }
+    if ($null -eq $content) { continue }
+    Copy-Item -LiteralPath $diffPath -Destination (Join-Path $diffsDir ("{0}-diff.txt" -f $o.Flavor))
     if ($o.Flavor -eq 'Base') { $baseDiffText = $content }
     $lineCount = (Get-Content $diffPath | Measure-Object -Line).Lines
     $flavorLines.Add(("- **{0}**: {1} lines (see run artifacts)" -f $o.Flavor, $lineCount))
 }
 
-if (-not $baseDiffText) { $baseDiffText = '(no base diff was produced)' }
+if (-not $flavorLines.Count) { $flavorLines.Add('All seven outputs are unchanged.') }
+if (-not $baseDiffText) { $baseDiffText = '(base output unchanged)' }
 $truncNote = ''
 if ($baseDiffText.Length -gt $CommentCharBudget) {
     $baseDiffText = $baseDiffText.Substring(0, $CommentCharBudget)

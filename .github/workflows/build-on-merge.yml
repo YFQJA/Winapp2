@@ -70,7 +70,7 @@ jobs:
         working-directory: Assembler
         run: |
           if (-not (Test-Path 'winapp2ool.exe')) { throw 'winapp2ool.exe missing from Assembler -- the committed Release build should stage it there' }
-          pwsh -File './build winapp2.ps1'
+          pwsh -File './build winapp2.ps1' -ToolPath '.\winapp2ool.exe'
           exit $LASTEXITCODE
 
       # A broken build on master is a real problem -- fail loudly and keep the log.
