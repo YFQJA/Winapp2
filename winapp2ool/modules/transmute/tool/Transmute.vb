@@ -1256,7 +1256,8 @@ Public Module Transmute
                       Optional keyValueRemovalFile As iniFile2 = Nothing,
                       Optional sectionReplacementFile As iniFile2 = Nothing,
                       Optional keyReplacementFile As iniFile2 = Nothing,
-                      Optional isWinapp As Boolean = True)
+                      Optional isWinapp As Boolean = True,
+                      Optional publish As Boolean = True)
 
         Dim flavorizingMsg = $"Flavorizing {baseFile.Name}"
         menuOutput.AddColoredLine(flavorizingMsg, ConsoleColor.Magenta)
@@ -1271,33 +1272,39 @@ Public Module Transmute
             {"Adding keys and sections", {additionsFile, TransmuteMode.Add, ReplaceMode.ByKey, RemoveMode.ByKey, RemoveKeyMode.ByName}}
         }
 
-        For Each operation In flavorOperations
+        Dim previousGlobals = RecognizeGlobalSections
+        Try
+            RecognizeGlobalSections = True
+            For Each operation In flavorOperations
 
-            Dim description = operation.Key
-            Dim config = operation.Value
-            Dim flavorFile = DirectCast(config(0), iniFile2)
-            Dim curMode = DirectCast(config(1), TransmuteMode)
-            Dim curReplMode = DirectCast(config(2), ReplaceMode)
-            Dim curRemMode = DirectCast(config(3), RemoveMode)
-            Dim curRemKMode = DirectCast(config(4), RemoveKeyMode)
+                Dim description = operation.Key
+                Dim config = operation.Value
+                Dim flavorFile = DirectCast(config(0), iniFile2)
+                Dim curMode = DirectCast(config(1), TransmuteMode)
+                Dim curReplMode = DirectCast(config(2), ReplaceMode)
+                Dim curRemMode = DirectCast(config(3), RemoveMode)
+                Dim curRemKMode = DirectCast(config(4), RemoveKeyMode)
 
-            menuOutput.AddColoredLine(description, ConsoleColor.Cyan)
-            gLog(description)
+                menuOutput.AddColoredLine(description, ConsoleColor.Cyan)
+                gLog(description)
 
-            RemoteTransmute(baseFile, flavorFile, outputFile, isWinapp, menuOutput, curMode, curReplMode, curRemMode, curRemKMode, skipFormat:=True)
+                RemoteTransmute(baseFile, flavorFile, outputFile, isWinapp, menuOutput, curMode, curReplMode, curRemMode, curRemKMode, skipFormat:=True)
 
-        Next
+            Next
+        Finally
+            RecognizeGlobalSections = previousGlobals
+        End Try
 
         If isWinapp Then
 
             Dim wf2 As New winapp2file2(baseFile)
             wf2.SortEntries()
-            outputFile.OverwriteToFile(wf2.ToWinapp2String())
+            If publish Then outputFile.OverwriteToFile(wf2.ToWinapp2String())
             baseFile = wf2.ToIni()
 
         Else
 
-            outputFile.OverwriteToFile(baseFile.ToString(IniFileWriteFormat.Alphabetical))
+            If publish Then outputFile.OverwriteToFile(baseFile.ToString(IniFileWriteFormat.Alphabetical))
 
         End If
 

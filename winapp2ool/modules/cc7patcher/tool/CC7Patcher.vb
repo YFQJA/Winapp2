@@ -55,9 +55,44 @@ Public Module CC7Patcher
             .WithFile(3, CC7PatcherFile3) _
             .Parse()
 
+        If DownloadWinapp2 Then RequireDownloadConnection()
         initCC7Patcher()
 
     End Sub
+
+    Private Sub patchFailure(reason As String)
+        If IsCommandLineMode OrElse SuppressOutput Then Environment.ExitCode = 1
+        gLog(reason)
+        setNextMenuHeaderText(reason, printColor:=ConsoleColor.Red)
+    End Sub
+
+    Private Function validPatchInput(inputFile As iniFile2, label As String, rules As Boolean) As Boolean
+        If inputFile Is Nothing OrElse inputFile.Count = 0 Then
+            patchFailure($"Missing or empty {label}. Existing output kept.")
+            Return False
+        End If
+        For Each section In inputFile
+            If String.IsNullOrWhiteSpace(section.Name) OrElse section.Keys.Count = 0 OrElse
+               section.Keys.Any(Function(k) k.KeyType = "Error" OrElse String.IsNullOrWhiteSpace(k.Name)) OrElse
+               Not section.Keys.Any(Function(k) Not String.IsNullOrWhiteSpace(k.Value)) Then
+                patchFailure($"Invalid {label} section: [{section.Name}]. Existing output kept.")
+                Return False
+            End If
+            If Not rules Then Continue For
+            If Not section.Keys.Any(Function(k) k.typeIs("FileKey") OrElse k.typeIs("RegKey")) OrElse
+               section.Keys.Any(Function(k) String.IsNullOrWhiteSpace(k.Value)) Then
+                patchFailure($"No usable rules in [{section.Name}]. Existing output kept.")
+                Return False
+            End If
+            For Each key In section.Keys.Where(Function(k) k.typeIs("FileKey"))
+                If Not downloadr.IsCompleteFileKey(key.PipeSplit) Then
+                    patchFailure($"Invalid FileKey in [{section.Name}]. Existing output kept.")
+                    Return False
+                End If
+            Next
+        Next
+        Return True
+    End Function
 
     ''' <summary>
     ''' Initializes the CC7Patcher process
@@ -67,47 +102,32 @@ Public Module CC7Patcher
         clrConsole()
 
         If Not CC7PatcherFile2.Exists() Then
-
-            setNextMenuHeaderText("ccleaner.ini not found. Please select a valid file.", printColor:=ConsoleColor.Red)
+            patchFailure("ccleaner.ini not found. Please select a valid file.")
             Return
-
         End If
+        Dim baseFile = CC7PatcherFile2.Load(CC7PatcherModuleSettingsChanged, NameOf(CC7Patcher), NameOf(CC7PatcherFile2), NameOf(CC7PatcherModuleSettingsChanged))
+        If Not validPatchInput(baseFile, "ccleaner.ini", False) Then Return
 
         Dim winapp2Input As iniFile2
-
         If DownloadWinapp2 Then
-
-            If Not checkOnline() Then
-
-                setNextMenuHeaderText("Internet connection required to download winapp2.ini. Please check your connection.", printColor:=ConsoleColor.Red)
+            If isOffline OrElse Not checkOnline() Then
+                patchFailure("Internet connection required to download winapp2.ini. Please check your connection.")
                 Return
-
             End If
-
             gLog("Downloading CCleaner7 winapp2.ini from GitHub")
             winapp2Input = getRemoteIniFile2(cc7FlavorLink)
-
-            If winapp2Input Is Nothing Then
-
-                setNextMenuHeaderText("Failed to download winapp2.ini", printColor:=ConsoleColor.Red)
-                Return
-
-            End If
-
         Else
-
             If Not CC7PatcherFile1.Exists() Then
-
-                setNextMenuHeaderText("winapp2.ini not found. Please select a valid file.", printColor:=ConsoleColor.Red)
+                patchFailure("winapp2.ini not found. Please select a valid file.")
                 Return
-
             End If
-
-            Dim loaded = CC7PatcherFile1.Load(CC7PatcherModuleSettingsChanged, NameOf(CC7Patcher), NameOf(CC7PatcherFile1), NameOf(CC7PatcherModuleSettingsChanged))
-            If loaded Is Nothing Then Return
-            winapp2Input = loaded
-
+            winapp2Input = CC7PatcherFile1.Load(CC7PatcherModuleSettingsChanged, NameOf(CC7Patcher), NameOf(CC7PatcherFile1), NameOf(CC7PatcherModuleSettingsChanged))
+            If AtomicFile.SamePath(CC7PatcherFile1.Path(), CC7PatcherFile3.Path()) Then
+                patchFailure("Refusing to overwrite the input winapp2.ini.")
+                Return
+            End If
         End If
+        If Not validPatchInput(winapp2Input, "winapp2.ini", True) Then Return
 
         Dim menuOutput As New MenuSection
         Dim headerMsg = "CCleaner 7 Patcher"
@@ -124,6 +144,7 @@ Public Module CC7Patcher
                 Dim wa2file As New winapp2file2(winapp2Input)
                 Trim.trimFile(wa2file)
                 winapp2Input = wa2file.ToIni()
+                If Not validPatchInput(winapp2Input, "trimmed winapp2.ini", True) Then Return
 
                 Dim trimCompleteMsg = $"Trimming complete: {wa2file.Count} entries remain"
                 menuOutput.AddColoredLine(trimCompleteMsg, ConsoleColor.Green)
@@ -131,7 +152,12 @@ Public Module CC7Patcher
 
             End If
 
-            patchCCleaner(winapp2Input, menuOutput)
+            pruneWinapp2Sections(baseFile, menuOutput)
+            If baseFile.Count = 0 Then
+                patchFailure("No settings or native sections remain after pruning. Existing output kept.")
+                Return
+            End If
+            patchCCleaner(baseFile, winapp2Input, menuOutput)
 
             Dim completeMsg = "CCleaner 7 patching complete"
             menuOutput.AddBoxWithText(completeMsg)
@@ -150,6 +176,7 @@ Public Module CC7Patcher
     ''' Patches ccleaner.ini with entries from winapp2.ini using Transmute's Add mode
     ''' </summary>
     '''
+    ''' <param name="baseFile">The validated settings and native sections to retain</param>
     ''' <param name="winapp2Input">
     ''' The winapp2.ini file to use as the source for patching
     ''' </param>
@@ -157,15 +184,11 @@ Public Module CC7Patcher
     ''' <param name="menuOutput">
     ''' The menu output section for logging
     ''' </param>
-    Private Sub patchCCleaner(winapp2Input As iniFile2,
+    Private Sub patchCCleaner(baseFile As iniFile2,
+                              winapp2Input As iniFile2,
                               ByRef menuOutput As MenuSection)
 
         Using gLogScope("Beginning ccleaner.ini patching process")
-
-            Dim baseFile = CC7PatcherFile2.Load(CC7PatcherModuleSettingsChanged, NameOf(CC7Patcher), NameOf(CC7PatcherFile2), NameOf(CC7PatcherModuleSettingsChanged))
-            If baseFile Is Nothing Then Return
-
-            pruneWinapp2Sections(baseFile, menuOutput)
 
             Dim outputFile = iniFile2.Empty(CC7PatcherFile3.Dir, CC7PatcherFile3.Name)
 

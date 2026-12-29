@@ -55,7 +55,7 @@ Public Module LintReconciler
     ''' <paramref name="givenIni"/> and reconciles the result against the input.
     ''' When the pass made only formatting-level changes, behaves exactly like
     ''' <c> remotedebug(givenIni, True) </c>. When semantic differences are found,
-    ''' writes the pre-optimization content to <c> &lt;name&gt;.prelint.ini </c>
+    ''' writes the pre-optimization content to <c> &lt;name&gt;.&lt;id&gt;.prelint.txt </c>
     ''' alongside the output, reports every difference, and sets a nonzero process
     ''' exit code so scripted builds fail.
     ''' </summary>
@@ -76,13 +76,15 @@ Public Module LintReconciler
     '''
     ''' <returns>
     ''' The normalized <c> iniFile2 </c>, exactly as <see cref="WinappDebug.remotedebug"/>
-    ''' returns it (the gate reports but does not roll back)
+    ''' returns it. A failed reconciliation aborts before the generator publishes anything.
     ''' </returns>
     Public Function remotedebugGuarded(givenIni As iniFile2,
                                        callingModule As String,
                                        menuOutput As MenuSection) As iniFile2
 
         If givenIni Is Nothing Then argIsNull(NameOf(givenIni)) : Return Nothing
+
+        If givenIni.Count = 0 Then Throw New InvalidDataException($"{callingModule}: no entries to publish.")
 
         ' Capture the pre-lint state up front: remotedebug wraps the given file's sections
         ' by reference, so both the forensic dump and the unit set must be taken before
@@ -108,7 +110,9 @@ Public Module LintReconciler
 
             Next
 
-            Dim prelintName = Path.GetFileNameWithoutExtension(linted.Name) & ".prelint.ini"
+            ' Preserve failure status even if the diagnostic itself cannot be saved.
+            Environment.ExitCode = 1
+            Dim prelintName = Path.GetFileNameWithoutExtension(linted.Name) & "." & Guid.NewGuid().ToString("N") & ".prelint.txt"
             Dim prelintDump = iniFile2.Empty(linted.Dir, prelintName)
 
             Try
@@ -124,13 +128,9 @@ Public Module LintReconciler
 
             End Try
 
-            ' Nonzero exit fails the scripted build pipeline; interactive runs surface the
-            ' warnings above and are otherwise unaffected
-            Environment.ExitCode = 1
-
         End Using
 
-        Return linted
+        Throw New InvalidDataException($"{callingModule}: lint reconciliation failed. Existing output kept.")
 
     End Function
 
@@ -152,11 +152,11 @@ Public Module LintReconciler
 
         If sourceFile Is Nothing Then argIsNull(NameOf(sourceFile)) : Return Nothing
 
-        Dim units As New Dictionary(Of String, Dictionary(Of String, String))(StringComparer.InvariantCultureIgnoreCase)
+        Dim units As New Dictionary(Of String, Dictionary(Of String, String))(StringComparer.OrdinalIgnoreCase)
 
         For Each section In sourceFile
 
-            Dim entryUnits As New Dictionary(Of String, String)(StringComparer.InvariantCultureIgnoreCase)
+            Dim entryUnits As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
 
             For Each key In section.Keys
 

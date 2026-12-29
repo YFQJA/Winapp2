@@ -91,6 +91,7 @@ Public Class CliArgSpec
     End Structure
 
     Private ReadOnly _moduleName As String
+    Private ReadOnly _explicitNames As New HashSet(Of iniFileChooser)
     Private ReadOnly _fileBindings As New List(Of FileBinding)
     Private ReadOnly _flagBindings As New List(Of FlagBinding)
     Private ReadOnly _fileAliasBindings As New List(Of FileAliasBinding)
@@ -204,7 +205,7 @@ Public Class CliArgSpec
     ''' A function that returns the download setting's current value, used to detect
     ''' offline violations after the toggle has been applied. <br /><br />
     ''' Optional, Default: <c> Nothing </c> <br />
-    ''' omit if no offline guard is needed.
+    ''' without a state reader, the flag itself requests a download.
     ''' </param>
     Public Function WithDownload(toggle As Action,
                         Optional getState As Func(Of Boolean) = Nothing) As CliArgSpec
@@ -237,6 +238,7 @@ Public Class CliArgSpec
     ''' diagnostic warning for any unrecognized <c> - </c>-prefixed args that remain.
     ''' </summary>
     Public Sub Parse()
+        _explicitNames.Clear()
 
         ParsePositionalArg()
         ParseFileArgs()
@@ -245,6 +247,29 @@ Public Class CliArgSpec
         ParseDownloadArg()
         WarnUnknownArgs()
 
+    End Sub
+
+    Public Function HasExplicitName(file As iniFileChooser) As Boolean
+        Return _explicitNames.Contains(file)
+    End Function
+
+    Private Shared Function FileValue(args As IList(Of String), index As Integer) As String
+        If index + 1 >= args.Count OrElse String.IsNullOrWhiteSpace(args(index + 1)) OrElse
+           args(index + 1).TrimStart().StartsWith("-", StringComparison.Ordinal) Then
+            Throw New ArgumentException($"Missing value for {args(index)}.")
+        End If
+        Return args(index + 1)
+    End Function
+
+    ' Validate before removing global options, which could otherwise join two unrelated arguments.
+    Friend Shared Sub ValidateFilePairs(args As IList(Of String))
+        For index = 0 To args.Count - 1
+            If Text.RegularExpressions.Regex.IsMatch(args(index),
+                    "^-(?:[1-9][0-9]*|old|new|log|summary|targetdir|output|winapp2|ccleaner)[df]$",
+                    Text.RegularExpressions.RegexOptions.IgnoreCase Or Text.RegularExpressions.RegexOptions.CultureInvariant) Then
+                FileValue(args, index)
+            End If
+        Next
     End Sub
 
     ''' <summary>
@@ -272,34 +297,30 @@ Public Class CliArgSpec
 
         For Each binding In _fileBindings
 
-            ApplySlotArgs($"-{binding.Slot}", binding.File)
-
-            For Each slotAlias In binding.Aliases : ApplySlotArgs($"-{slotAlias}", binding.File) : Next
-
+            Dim prefixes = binding.Aliases.Select(Function(label) "-" & label).ToList()
+            prefixes.Add($"-{binding.Slot}")
+            Dim dirOption = SlotOption(prefixes, "d")
+            Dim nameOption = SlotOption(prefixes, "f")
+            If dirOption IsNot Nothing Then ApplyDirArg(dirOption, binding.File, nameOption IsNot Nothing)
+            If nameOption IsNot Nothing Then ApplyFileArg(nameOption, binding.File)
             CleanPath(binding.File)
 
         Next
 
     End Sub
 
-    ''' <summary>
-    ''' Applies the <c> -Xd </c> and <c> -Xf </c> variants of a given prefix to a file,
-    ''' where X is the prefix string (e.g. <c> "-1" </c> or <c> "-old" </c>).
-    ''' </summary>
-    '''
-    ''' <param name="prefix">
-    ''' The base flag prefix, e.g. <c> "-1" </c> or <c> "-old" </c>
-    ''' </param>
-    '''
-    ''' <param name="file">
-    ''' The <c> iniFileChooser </c> whose path will be modified
-    ''' </param>
-    Private Sub ApplySlotArgs(prefix As String, file As iniFileChooser)
-
-        If cmdargs.Contains($"{prefix}d") Then ApplyDirArg($"{prefix}d", file)
-        If cmdargs.Contains($"{prefix}f") Then ApplyFileArg($"{prefix}f", file)
-
-    End Sub
+    Private Shared Function SlotOption(prefixes As List(Of String), suffix As String) As String
+        Dim found As String = Nothing
+        For Each prefix In prefixes
+            Dim flag = prefix & suffix
+            For Each arg In cmdargs
+                If Not flag.Equals(arg, StringComparison.OrdinalIgnoreCase) Then Continue For
+                If found IsNot Nothing Then Throw New ArgumentException($"Repeated file option {arg}.")
+                found = arg
+            Next
+        Next
+        Return found
+    End Function
 
     ''' <summary>
     ''' For each registered flag binding, invokes the toggle action and removes the flag
@@ -346,23 +367,14 @@ Public Class CliArgSpec
 
         If _downloadToggle Is Nothing Then Return
 
-        If cmdargs.Contains("-d") Then
-
+        Dim requested = cmdargs.RemoveAll(Function(arg) arg.Equals("-d", StringComparison.OrdinalIgnoreCase)) > 0
+        If requested Then
             gLog("Found download argument -d")
             _downloadToggle()
-            cmdargs.Remove("-d")
-
         End If
 
-        If _downloadGetState Is Nothing Then Return
-
-        If _downloadGetState() AndAlso isOffline AndAlso Not SuppressOutput Then
-
-            Console.WriteLine("Winapp2ool Is currently in offline mode, but you have issued commands that require a network connection. Please try again with a network connection. Press any key to exit.")
-            Console.ReadKey()
-            Environment.Exit(0)
-
-        End If
+        Dim needsDownload = If(_downloadGetState Is Nothing, requested, _downloadGetState())
+        If needsDownload Then RequireDownloadConnection()
 
     End Sub
 
@@ -395,27 +407,27 @@ Public Class CliArgSpec
     ''' <param name="file">
     ''' The <c> iniFileChooser </c> whose <c> Dir </c> and <c> Name </c> will be modified
     ''' </param>
+    ''' <param name="separateName">The filename was supplied separately for this slot.</param>
     Private Sub ApplyDirArg(flag As String,
-                            file As iniFileChooser)
-
-        If cmdargs.Count < 2 Then Return
+                            file As iniFileChooser,
+                            separateName As Boolean)
 
         Dim ind = cmdargs.IndexOf(flag)
-        If ind = -1 OrElse ind >= cmdargs.Count - 1 Then Return
-
-        Dim arg = cmdargs(ind + 1)
-        file.Dir = If(arg.StartsWith("\", StringComparison.InvariantCulture), Environment.CurrentDirectory, "")
-
-        Dim splitArg As String() = arg.Split(CChar("\"))
-
-        If splitArg.Last.Contains(".") Then file.Name = splitArg.Last
-
-        If splitArg.Length >= 2 Then
-
-            Dim terminus = If(splitArg.Last.Contains("."), splitArg.Length - 2, splitArg.Length - 1)
-
-            For i = 0 To terminus : file.Dir += splitArg(i) & "\" : Next
-
+        If ind = -1 Then Return
+        Dim arg = FileValue(cmdargs, ind).Replace("/"c, "\"c)
+        ' A leading backslash denotes a path relative to the working directory in this CLI.
+        If arg.StartsWith("\", StringComparison.Ordinal) Then
+            If arg.StartsWith("\\", StringComparison.Ordinal) Then
+                Throw New ArgumentException($"Network paths are not supported by {flag}.")
+            End If
+            arg = IO.Path.Combine(Environment.CurrentDirectory, arg.Substring(1))
+        End If
+        Dim full = IO.Path.GetFullPath(arg)
+        If Not separateName AndAlso IO.Path.HasExtension(arg) AndAlso Not IO.Directory.Exists(full) Then
+            file.Name = IO.Path.GetFileName(full)
+            file.Dir = IO.Path.GetDirectoryName(full)
+        Else
+            file.Dir = full
         End If
 
         cmdargs.RemoveAt(ind)
@@ -439,12 +451,9 @@ Public Class CliArgSpec
     Private Sub ApplyFileArg(flag As String,
                              file As iniFileChooser)
 
-        If cmdargs.Count < 2 Then Return
-
         Dim ind = cmdargs.IndexOf(flag)
-        If ind = -1 OrElse ind >= cmdargs.Count - 1 Then Return
-
-        Dim curArg = cmdargs(ind + 1)
+        If ind = -1 Then Return
+        Dim curArg = FileValue(cmdargs, ind)
         file.Name = curArg
 
         If curArg.StartsWith("\", StringComparison.InvariantCulture) AndAlso
@@ -458,6 +467,7 @@ Public Class CliArgSpec
 
         End If
 
+        _explicitNames.Add(file)
         cmdargs.RemoveAt(ind)
         cmdargs.RemoveAt(ind)
 

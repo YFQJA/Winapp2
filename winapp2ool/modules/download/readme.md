@@ -553,7 +553,7 @@ Your copy of winapp2ool is out of date and you want the current release.
 
 **Intent**
 
-Replace the running executable with the latest build from GitHub.
+Replace the running executable with the latest build from GitHub. Explicit updates start a fresh interactive session or finish immediately in silent mode. Only automatic updates resume a requested module, and the update switch is consumed before restart. Replacing a downloaded file retains a uniquely named backup beside it.
 
 **Starting state**
 ```
@@ -575,7 +575,7 @@ winapp2ool -download winapp2ool
 ```
 C:\Tools\winapp2\
     winapp2ool.exe                          (the new release, now running)
-    winapp2ool v1.6.9701.23408.exe.bak      (the starting version, closed)
+    winapp2ool.exe.<unique-id>.bak      (the starting version, closed)
 ```
 
 **Explanation**

@@ -111,7 +111,7 @@ Each lint category operates in two independent modes:
 - **Scan**: detect the error and report it to the console
 - **Repair**: automatically correct the error in memory
 
-Both are enabled by default for every category except Optimizations. Scanning without repairing reports errors but leaves the content unchanged; repairs without saving are applied in memory and reported, but no file is written. Only when **Saving** is enabled (`-c` on the command line) is the corrected file written to disk.
+Both are enabled by default for every category except Optimizations. Scanning without repairing reports errors and skips all file writes, even if Saving is enabled; repairs without saving are applied in memory and reported, but no file is written. Only when **Saving** is enabled (`-c` on the command line) is the corrected file written to disk.
 
 Each error is reported as a block naming the entry, the error, and (usually) the offending key:
 
@@ -141,7 +141,7 @@ The two toggles are linked in one direction each:
 | Alphabetization | Entries and keys not in alphabetical order | Reorders the entries and keys |
 | Improper Numbering | Numbered keys carrying the wrong number | Renumbers the keys sequentially |
 | Parameters | FileKey parameter errors (duplicate, empty, or non-alphabetical parameters) | Deletes duplicate and empty parameters, then sorts the rest |
-| Flags | Incorrect flag usage in FileKeys and ExcludeKeys (`RECURSE`, `REMOVESELF`, `FILE`, `PATH`, `REG`) | Inserts the missing pipe before a flag. Flag *casing* is repaired by Casing, not here |
+| Flags | Incorrect flag usage in FileKeys and ExcludeKeys (`RECURSE`, `REMOVESELF`, `FILE`, `PATH`, `REG`) | Reports ambiguous FileKey suffixes for manual review. Repairs missing separators on ExcludeKey flags. |
 | Slashes | Forward slash (`/`) where a backslash (`\`) is required; consecutive backslashes; trailing backslash in `DetectFile` | Replaces `/` with `\`, collapses `\\`, and trims the trailing backslash |
 | Defaults | `Default` keys present when they should not be (see [Default Key Policy](#default-key-policy)) | Deletes the `Default` key |
 | Duplicates | Keys duplicating another key's value within an entry | Deletes the duplicate key |
@@ -230,7 +230,7 @@ The messages below are the exact strings printed in the error report. **Bold** m
 - **`FileKey parameters are not in alphabetical order`** *(Parameters)*: the report shows the current and sorted parameter lists
 - **`Trailing semicolon (;) in parameters`** *(Semicolons)*: a semicolon immediately before the pipe
 - `RECURSE or REMOVESELF is incorrectly spelled, or there are too many pipe (|) symbols.` *(always on)*
-- **`Missing pipe (|) before RECURSE.`** / **`Missing pipe (|) before REMOVESELF.`** *(Flags)*
+- **`Possible missing pipe (|) before a FileKey flag. Review the pattern manually.`** *(Flags)*
 - **`Backslash (\) found before pipe (|).`** *(Slashes)*
 
 ### Detect, DetectFile, and RegKey paths
@@ -911,7 +911,7 @@ winapp2ool -debug -c
 
 ```
 Error in [Free Download Manager *]:
-Missing pipe (|) before RECURSE.
+Possible missing pipe (|) before a FileKey flag. Review the pattern manually.
 Key: FileKey1=%AppData%\FreeDownloadManager\logs|*.logRECURSE
 
 Error in [Free Download Manager *]:
@@ -948,7 +948,7 @@ Expected position: 3
 [Free Download Manager *]
 LangSecRef=3021
 Detect=HKCU\Software\FreeDownloadManager
-FileKey1=%AppData%\FreeDownloadManager\logs|*.log|RECURSE
+FileKey1=%AppData%\FreeDownloadManager\logs|*.logRECURSE
 ExcludeKey1=%AppData%\FreeDownloadManager\sessions|*.dat
 ExcludeKey2=FILE|%AppData%\FreeDownloadManager\cache\|*.tmp
 ExcludeKey3=FILE|%AppData%\FreeDownloadManager\queue\|*.dat
@@ -956,7 +956,7 @@ ExcludeKey4=PATH|%AppData%\FreeDownloadManager\plugins\|*.*|RECURSE
 ```
 
 **Explanation**
-- `FileKey1` gains its missing pipe: `*.logRECURSE` becomes `*.log|RECURSE`
+- `FileKey1` stays unchanged. Inserting a separator could turn an intentional file pattern into recursive cleanup.
 - `ExcludeKey1` has no flag and is not repaired
 - `ExcludeKey2` is repaired twice: first the flag gets its pipe (`FILE%AppData%` -> `FILE|%AppData%`), and then is found to be missing the backslash before its pattern pipe
 - `ExcludeKey4` carries both a `PATH` flag and a `RECURSE` flag; the extra flag is reported but not repaired

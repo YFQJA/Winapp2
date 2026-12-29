@@ -297,6 +297,7 @@ Public Module UWPBuilder
     ''' </summary>
     Public Sub handleCmdLine()
 
+        InitDefaultUWPBuilderSettings()
         Dim spec As New CliArgSpec("uwpbuilder")
         spec.WithFile(1, UWPFile1).WithFile(2, UWPFile2).WithFile(3, UWPFile3).WithFile(4, UWPFile4).Parse()
 
@@ -314,9 +315,12 @@ Public Module UWPBuilder
         clrConsole()
 
         Dim sourceDir = UWPFile1.Dir
-        Dim templateIni = iniFile2.FromFile($"{sourceDir}\UWP.ini")
+        Dim template = Path.Combine(sourceDir, "UWP.ini")
+        AtomicFile.ProtectGeneratorInputs(UWPFile2.Path(), Path.Combine(sourceDir, "AppInfo"), template, UWPFile3.Path(), UWPFile4.Path())
+        Dim templateIni = iniFile2.FromFile(template)
 
         If templateIni.Count = 0 Then
+            If IsCommandLineMode Then Environment.ExitCode = 1
 
             setNextMenuHeaderText($"UWP.ini not found or empty in: {sourceDir}", printColor:=ConsoleColor.Red)
             Return
@@ -327,6 +331,7 @@ Public Module UWPBuilder
         Dim appsIni = combineAppInfoDir(appInfoDir)
 
         If appsIni.Count = 0 Then
+            If IsCommandLineMode Then Environment.ExitCode = 1
 
             setNextMenuHeaderText($"No app definitions found in: {appInfoDir}", printColor:=ConsoleColor.Red)
             Return
@@ -424,6 +429,9 @@ Public Module UWPBuilder
 
             Next
 
+            If scaffoldDetectFiles.Count + scaffoldFileKeys.Count = 0 Then
+                Throw New InvalidDataException("UWP.ini contains no usable entry scaffolds.")
+            End If
             Dim scaffoldMsg = $"Loaded {scaffoldDetectFiles.Count} scaffold DetectFile template(s), {scaffoldFileKeys.Count} scaffold FileKey template(s)"
             menuOutput.AddColoredLine(scaffoldMsg, ConsoleColor.Yellow)
             gLog(scaffoldMsg)

@@ -147,7 +147,7 @@ Module Diff
             .WithFile(2, DiffFile2, "new") _
             .WithFile(3, DiffFile3, "log") _
             .WithFile(4, DiffFile4, "summary") _
-            .WithDownload(Sub() DownloadDiffFile = Not DownloadDiffFile) _
+            .WithDownload(Sub() DownloadDiffFile = False, Function() DownloadDiffFile) _
             .WithFlag("-donttrim", Sub() TrimRemoteFile = Not TrimRemoteFile) _
             .WithFlag("-savelog", Sub() SaveDiffLog = Not SaveDiffLog) _
             .WithFlag("-verbose", Sub() ShowFullEntries = Not ShowFullEntries) _
@@ -155,7 +155,8 @@ Module Diff
 
         If DownloadDiffFile Then DiffFile2.Name = "Online winapp2.ini"
 
-        If DiffFile2.Name.Length <> 0 Then ConductDiff()
+        If DiffFile2.Name.Length = 0 Then printErrExit("Local diff requires a second file (-2f).", waitForKey:=False)
+        ConductDiff()
 
     End Sub
 
@@ -196,7 +197,7 @@ Module Diff
 
         If TrimRemoteFile AndAlso DownloadDiffFile Then
 
-            Dim tmp As New winapp2file2(getRemoteIniFile2(getWinappLink))
+            Dim tmp As New winapp2file2(newFile)
 
             Trim.trimFile(tmp)
             newFile = tmp.ToIni()

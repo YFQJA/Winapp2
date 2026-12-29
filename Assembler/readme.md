@@ -6,7 +6,15 @@ This folder contains the build script for Winapp2.ini and everything required by
 
 ### Building Winapp2.ini 
 
-To build Winapp2.ini, simply place a copy of Winapp2ool 1.7 or newer in this folder and run `& '.\build winapp2.ps1'` from PowerShell
+Use a tool built from the current source. In a Visual Studio developer shell with NuGet and the .NET Framework 4.8 developer pack, run these commands from the repository root.
+
+    nuget restore winapp2ool\winapp2ool.sln -NonInteractive
+    msbuild winapp2ool\winapp2ool.vbproj /p:Configuration=Release /p:PostBuildEvent=
+    pwsh -File ".\Assembler\build winapp2.ps1" -ToolPath ".\winapp2ool\bin\Release\winapp2ool.exe"
+
+The build requires atomic-output-v1 support and skips incompatible binaries, including older executables shipped in a checkout. Only an explicit -LegacyComparison with -ToolPath and -GenerateTo may run an older generator in an isolated directory. This capability check does not authenticate a binary. Use a trusted build.
+
+The build publishes only after all flavors succeed. On failure, the previous releases stay in place and the log identifies the retained workspace. Use a new destination for -GenerateTo and keep existing files in that directory untouched.
 
 The script regenerates the committed build artifacts in [Entries](https://github.com/MoscaDotTo/Winapp2/tree/master/Assembler/Entries): the base entries from the [EntryBuilder](https://github.com/MoscaDotTo/Winapp2/tree/master/Assembler/EntryBuilder) sources plus the BrowserBuilder and UWPBuilder generator outputs (the generators read the shared cleaning-pattern catalogs from [Scaffolds](https://github.com/MoscaDotTo/Winapp2/tree/master/Assembler/Scaffolds)),  merges them all into the base Winapp2.ini with a single strict Combine pass, and then produces each flavor from it
 

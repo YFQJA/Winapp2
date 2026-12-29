@@ -405,11 +405,11 @@ Public Module WinappDebug
                .AddLine($"Entry count: {wa2.Count}", centered:=True) _
                .AddColoredLine($"{ErrorsFound} possible errors detected.", errColor, centered:=True)
 
-        If SaveChanges Then
-
+        If SaveChanges AndAlso (RepairErrsFound OrElse RepairSomeErrsFound) AndAlso Rules.Any(Function(rule) rule.ShouldRepair) Then
             iniFile2.Empty(winappDebugFile3.Dir, winappDebugFile3.Name).OverwriteToFile(wa2.ToWinapp2String())
             summary.AddColoredLine($"{winappDebugFile3.Name} saved with any corrections made", ConsoleColor.DarkGreen, centered:=True)
-
+        ElseIf SaveChanges Then
+            summary.AddLine("No repairs selected. No file was written.", centered:=True)
         End If
 
         summary.AddBlank.AddColoredLine(anyKeyStr, ConsoleColor.Cyan, centered:=True)
@@ -1148,7 +1148,7 @@ Public Module WinappDebug
 
         Dim fixedPath = pathPart.Replace(brokenForm, $"%{enVar}%\")
         Dim fixedValue = If(pipeInd >= 0, key.Value.Substring(0, pipeInd + 1) & fixedPath, fixedPath)
-        fullKeyErr(result, key, msg, lintSyntax.ShouldScan, lintSyntax.ShouldRepair, key.Value, fixedValue)
+        fullKeyErr(result, key, msg, lintSyntax.ShouldScan, lintSyntax.fixFormat, key.Value, fixedValue)
 
     End Sub
 
@@ -1161,7 +1161,7 @@ Public Module WinappDebug
     ''' </param>
     Private Sub cEnVar(result As EntryLintResult, key As iniKey2)
 
-        fullKeyErr(result, key, "Double '%' found in environment variable", key.vHas("%%"), lintSyntax.ShouldRepair, key.Value, Function() key.Value.Replace("%%", "%"))
+        fullKeyErr(result, key, "Double '%' found in environment variable", key.vHas("%%"), lintSyntax.fixFormat, key.Value, Function() key.Value.Replace("%%", "%"))
 
         Dim envMatches = envVarRegex.Matches(key.Value)
         fixBrokenEnVars(result, key, EnVars, lintSyntax.ShouldScan AndAlso key.vHas("%") AndAlso envMatches.Count = 0 OrElse key.vHasAny(EnVars) AndAlso Not key.vHas("%"))
@@ -1355,7 +1355,12 @@ Public Module WinappDebug
         ' Pipe symbol checks
         Dim iteratorCheckerList = key.PipeSplit
 
-        If iteratorCheckerList.Length > 2 Then
+        If iteratorCheckerList.Length > 3 Then
+            fullKeyErr(result, key, "Too many pipe (|) symbols in FileKey.")
+            Return key
+        End If
+
+        If iteratorCheckerList.Length = 3 Then
 
             Dim rawFlag = iteratorCheckerList(iteratorCheckerList.Length - 1)
             Dim upperFlag = rawFlag.ToUpperInvariant()
@@ -1382,9 +1387,15 @@ Public Module WinappDebug
         ' Check for incorrect spellings of RECURSE or REMOVESELF
         If iteratorCheckerList.Length > 2 Then fullKeyErr(result, key, "RECURSE or REMOVESELF is incorrectly spelled, or there are too many pipe (|) symbols.", Not iteratorCheckerList(2).Equals("RECURSE", StringComparison.OrdinalIgnoreCase) And Not iteratorCheckerList(2).Equals("REMOVESELF", StringComparison.OrdinalIgnoreCase))
 
-        ' Check for missing pipe symbol on recurse and removeself, fix them if detected
-        fullKeyErr(result, key, "Missing pipe (|) before RECURSE.", lintFlags.ShouldScan And key.vHas("RECURSE") And Not key.vHas("|RECURSE"), lintFlags.fixFormat, key.Value, Function() key.Value.Replace("RECURSE", "|RECURSE"))
-        fullKeyErr(result, key, "Missing pipe (|) before REMOVESELF.", lintFlags.ShouldScan And key.vHas("REMOVESELF") And Not key.vHas("|REMOVESELF"), lintFlags.fixFormat, key.Value, Function() key.Value.Replace("REMOVESELF", "|REMOVESELF"))
+        ' A pattern ending in a flag name may be deliberate. Inserting a pipe
+        ' could turn a narrow name match into a recursive directory deletion.
+        If iteratorCheckerList.Length = 2 AndAlso lintFlags.ShouldScan Then
+            Dim pattern = iteratorCheckerList(1)
+            If pattern.EndsWith("RECURSE", StringComparison.OrdinalIgnoreCase) OrElse
+               pattern.EndsWith("REMOVESELF", StringComparison.OrdinalIgnoreCase) Then
+                fullKeyErr(result, key, "Possible missing pipe (|) before a FileKey flag. Review the pattern manually.")
+            End If
+        End If
 
         ' Backslash checks, fix if detected
         fullKeyErr(result, key, "Backslash (\) found before pipe (|).", lintSlashes.ShouldScan And key.vHas("\|"), lintSlashes.fixFormat, key.Value, Function() key.Value.Replace("\|", "|"))
@@ -1588,7 +1599,7 @@ Public Module WinappDebug
 
         Dim foundFlag = matches(0)
         Dim fixedValue = key.Value.Insert(foundFlag.Length, "|")
-        fullKeyErr(result, key, "Missing pipe (|) after ExcludeKey flag", repCond:=lintFlags.ShouldRepair, repairVal:=key.Value, newVal:=fixedValue)
+        fullKeyErr(result, key, "Missing pipe (|) after ExcludeKey flag", repCond:=lintFlags.fixFormat, repairVal:=key.Value, newVal:=fixedValue)
 
         Return True
 
@@ -1654,12 +1665,13 @@ Public Module WinappDebug
 
         Next
 
-        If Not (findings.Count > 0 OrElse hadDuplicatesRemoved) AndAlso
-               (lintAlpha.fixFormat OrElse lintWrongNums.fixFormat OrElse lintExtraNums.fixFormat) Then Return
+        Dim reorder = lintAlpha.fixFormat AndAlso findings.Count > 0
+        Dim renumber = lintWrongNums.fixFormat AndAlso (reorder OrElse hadDuplicatesRemoved)
+        If Not reorder AndAlso Not renumber Then Return
 
         For i = 0 To bucket.Count - 1
-            bucket(i).Value = sortedKeyValues.Items(i)
-            bucket(i).Name = keyType & CStr(i + 1)
+            If reorder Then bucket(i).Value = sortedKeyValues.Items(i)
+            If renumber Then bucket(i).Name = keyType & CStr(i + 1)
         Next
 
     End Sub

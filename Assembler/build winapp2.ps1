@@ -3,7 +3,7 @@
     Builds winapp2.ini and its various flavors using winapp2ool.
 
 .DESCRIPTION
-    This script requires winapp2ool v1.7 or newer
+    This script requires a winapp2ool build with atomic-output-v1 support.
     Creates backups, regenerates the committed build artifacts under Entries\
     (base entries from EntryBuilder sources, browser entries into Entries\Browsers,
     UWP entries into Entries\UWP), merges them with a single strict-mode Combine
@@ -16,13 +16,13 @@
     committed artifacts match their sources
 
 .PARAMETER Verify
-    Regenerate all artifacts into Verify\ and byte-compare them against the
+    Regenerate all artifacts in a private workspace and byte-compare them against the
     committed artifacts under Entries\ instead of building. Exits 0 when every
     artifact matches, 1 on any drift (the scratch output is retained for
     inspection on failure).
 
 .PARAMETER GenerateTo
-    Regenerate the three generator artifacts into the given root and stop -- no
+    Regenerate the three generator artifacts into a new directory and stop -- no
     combine, no flavors, no comparison. The root is winapp2ool-relative (leading
     backslash, e.g. '\Parity\Source'). Paired with -ToolPath this is how CI runs
     two different winapp2ool binaries over the same sources and diffs the results.
@@ -31,6 +31,10 @@
     Use this winapp2ool.exe instead of the one beside this script. Directory args
     resolve against the working directory, not the exe's location, so the binary
     may live anywhere as long as the script is run from Assembler\.
+
+.PARAMETER LegacyComparison
+    Only with -GenerateTo and -ToolPath, compare an older generator in isolation.
+    This mode never publishes releases or verifies the current build.
 
 .NOTES
     Author: Hazel Ward
@@ -42,7 +46,8 @@
 param(
     [switch]$Verify,
     [string]$GenerateTo,
-    [string]$ToolPath
+    [string]$ToolPath,
+    [switch]$LegacyComparison
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,53 +64,45 @@ function Write-ErrorMsg {
     Write-Host "ERROR: $Message" -ForegroundColor Red
 }
 
+function Test-ToolCapability {
+    param([string]$Path)
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    return $info.Comments -and $info.Comments.Contains('[atomic-output-v1]')
+}
+
 function Find-Winapp2ool {
-    # An explicit -ToolPath wins over everything, including the prompt: an unattended
-    # caller that named a binary wants that binary or a failure, never a question.
+    if ($LegacyComparison -and (-not $GenerateTo -or -not $ToolPath -or $Verify)) {
+        throw '-LegacyComparison requires -GenerateTo and an explicit -ToolPath'
+    }
     if ($ToolPath) {
-        if (-not (Test-Path $ToolPath -PathType Leaf)) {
-            Write-ErrorMsg "-ToolPath is not a file: $ToolPath"
-            return $null
+        $resolved = (Resolve-Path -LiteralPath $ToolPath).Path
+        if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { throw "Tool is not a file: $resolved" }
+        if ($LegacyComparison) {
+            Write-Warning "Isolated historical comparison only: $resolved"
+        } elseif (-not (Test-ToolCapability $resolved)) {
+            throw "Incompatible tool. Rebuild winapp2ool from the patched source: $resolved"
         }
-        $resolved = (Resolve-Path $ToolPath).Path
         Write-Host "Using winapp2ool at $resolved (-ToolPath)" -ForegroundColor Green
         return $resolved
     }
 
     # Check current directory first
-    $localPath = Join-Path $PSScriptRoot "winapp2ool.exe"
-    if (Test-Path $localPath) {
-        Write-Host "Found winapp2ool.exe in current directory" -ForegroundColor Green
-        return $localPath
+    # A checkout contains prebuilt executables. A filename alone cannot distinguish
+    # one that reports write errors from an older binary that returns success.
+    foreach ($relative in 'winapp2ool.exe', '..\winapp2ool\bin\Release\winapp2ool.exe', '..\winapp2ool\bin\ParityBuild\winapp2ool.exe') {
+        $candidate = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $relative))
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        if (Test-ToolCapability $candidate) {
+            Write-Host "Using winapp2ool at $candidate" -ForegroundColor Green
+            return $candidate
+        }
+        Write-Warning "Skipping incompatible generator: $candidate"
     }
-
     # Check PATH
-    $pathCommand = Get-Command "winapp2ool.exe" -ErrorAction SilentlyContinue
-    if ($pathCommand) {
-        Write-Host "Found winapp2ool.exe in PATH" -ForegroundColor Green
-        return $pathCommand.Source
-    }
-
+    $pathCommand = Get-Command 'winapp2ool.exe' -CommandType Application -ErrorAction SilentlyContinue
+    if ($pathCommand -and (Test-ToolCapability $pathCommand.Source)) { return $pathCommand.Source }
     # Prompt user for path
-    Write-Host "`nwinapp2ool.exe not found in current directory or PATH" -ForegroundColor Yellow
-    Write-Host "This script requires winapp2ool v1.7 or newer`n" -ForegroundColor Yellow
-
-    do {
-        $userPath = Read-Host "Please enter the full path to winapp2ool.exe (or 'q' to quit)"
-
-        if ($userPath -eq 'q') {
-            return $null
-        }
-
-        $userPath = $userPath.Trim('"').Trim("'")
-
-        if (Test-Path $userPath) {
-            Write-Host "Found winapp2ool.exe at specified path" -ForegroundColor Green
-            return $userPath
-        }
-
-        Write-Host "File not found at: $userPath" -ForegroundColor Red
-    } while ($true)
+    throw 'Rebuild winapp2ool from source, then supply the new executable with -ToolPath. See Assembler/readme.md.'
 }
 
 function Invoke-Winapp2ool {
@@ -204,12 +201,16 @@ function Invoke-Changelog {
     param([string]$Old, [string]$New, [string]$LogName = 'diff.txt')
 
     $summary = 'diffsummary.txt'
-    Remove-Item $summary -Force -ErrorAction SilentlyContinue
+    foreach ($name in @($summary, $LogName)) {
+        if (Test-Path -LiteralPath $name) { Remove-Item -LiteralPath $name -Force }
+    }
 
     if (-not (Invoke-Winapp2ool -Arguments '-s', '-offline', '-diff', '-savelog', '-1f', $Old, `
         '-2f', $New, '-3f', $LogName, '-4f', $summary `
         -ErrorMessage "Failed to create changelog for $New")) { return $false }
 
+    if (-not (Test-Path -LiteralPath $LogName -PathType Leaf)) { throw "Missing changelog for $New" }
+    if (-not (Test-Path -LiteralPath $summary -PathType Leaf)) { throw "Missing diff summary for $New" }
     if (Test-Path $summary) {
         $s = ConvertFrom-StringData (Get-Content -LiteralPath $summary -Raw)
         Write-Host ("  changes: {0} added, {1} removed, {2} modified entries; {3} added, {4} removed, {5} updated, {6} moved keys" -f `
@@ -240,8 +241,14 @@ function Backup-Files {
     )
 
     foreach ($backup in $backups) {
-        if (Test-Path $backup.Source) {
-            Copy-Item $backup.Source $backup.Dest -Force -ErrorAction SilentlyContinue
+        $relative = $backup.Source.Substring(3)
+        $source = Get-OutputPath (Split-Path -Parent $PSScriptRoot) $relative
+        $parent = [IO.Path]::GetDirectoryName((Join-Path $script:Workspace $relative))
+        [void][IO.Directory]::CreateDirectory($parent)
+        $script:Outputs += $relative
+        $script:Outputs += [IO.Path]::Combine([IO.Path]::GetDirectoryName($relative), 'diff.txt')
+        if (Test-Path -LiteralPath $source) {
+            Copy-Item -LiteralPath $source -Destination $backup.Dest
         }
     }
 }
@@ -268,6 +275,16 @@ function Build-Artifacts {
         -ErrorMessage "Failed to generate EntryBuilder entries" `
         -RequiredDirs @((Join-Path $PSScriptRoot 'EntryBuilder'), (Join-Path $PSScriptRoot 'Scaffolds')))) { return $false }
 
+    $buckets = @('#.ini', 'Browsers\browsers.ini', 'UWP\uwp.ini')
+    $buckets += 65..90 | ForEach-Object { "$([char]$_).ini" }
+    foreach ($name in $buckets) {
+        $path = Join-Path (Join-Path (Get-Location).Path $OutputRoot.TrimStart('\')) $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+            -not (Select-String -LiteralPath $path -Pattern '^\[.+\]' -Quiet)) {
+            throw "Missing or empty generated bucket: $name"
+        }
+        $script:Outputs += "Assembler\Entries\$name"
+    }
     return $true
 }
 
@@ -278,7 +295,7 @@ function Build-MainFile {
 
     Write-Step "Merging entry artifacts"
     if (-not (Invoke-Winapp2ool -Arguments '-s', '-offline', '-combine', '-strict', '-1d', '\Entries', '-3f', 'Winapp2.ini' `
-        -ErrorMessage "Failed to merge entry artifacts" -RequiredDirs @(Join-Path $PSScriptRoot 'Entries'))) { return $false }
+        -ErrorMessage "Failed to merge entry artifacts" -RequiredDirs @(Join-Path (Get-Location).Path 'Entries'))) { return $false }
 
     Write-Step "Performing static analysis and saving corrections"
     if (-not (Invoke-Winapp2ool -Arguments '-s', '-offline', '-debug', '-usedate', '-c', '-opti', '-1f', 'Winapp2.ini', '-3f', 'Winapp2.ini' `
@@ -494,10 +511,8 @@ function Build-SystemNinjaFlavor {
 function Test-Artifacts {
     Write-Step "Regenerating artifacts into scratch for characteristic testing"
 
-    $scratch = Join-Path $PSScriptRoot 'Verify'
-    if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force }
-
-    if (-not (Build-Artifacts -OutputRoot '\Verify')) { return $false }
+    $scratch = Join-Path (Get-Location).Path 'Entries'
+    if (-not (Build-Artifacts -OutputRoot '\Entries')) { return $false }
 
     Write-Step "Comparing regenerated artifacts against committed Entries"
 
@@ -530,68 +545,147 @@ function Test-Artifacts {
         return $false
     }
 
-    Remove-Item $scratch -Recurse -Force
     Write-Host "All committed artifacts match their sources" -ForegroundColor Green
     return $true
 }
 
-function Remove-TemporaryFiles {
-    Write-Step "Cleaning up"
-
-    $filesToRemove = @(
-        'winapp2*.old',
-        'winapp2*.ini',
-        'winapp2.rules',
-        'diff.txt',
-        'diffsummary.txt'
-    )
-
-    foreach ($pattern in $filesToRemove) {
-        Remove-Item $pattern -Force -ErrorAction SilentlyContinue
+function Assert-RegularPath {
+    param([string]$Path)
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to follow a link: $Path"
+        }
     }
 }
 
-# Main execution
+function Copy-Catalog {
+    param([string]$Source, [string]$Destination)
+    Assert-RegularPath $Source
+    [void][IO.Directory]::CreateDirectory($Destination)
+    foreach ($item in Get-ChildItem -LiteralPath $Source -Force) {
+        Assert-RegularPath $item.FullName
+        $path = Join-Path $Destination $item.Name
+        if ($item.PSIsContainer) {
+            Copy-Catalog $item.FullName $path
+        } elseif ($item.Extension -eq '.ini') {
+            [IO.File]::Copy($item.FullName, $path)
+        }
+    }
+}
+
+function Get-OutputPath {
+    param([string]$Root, [string]$Relative)
+    $path = $Root
+    foreach ($part in $Relative.Split('\')) {
+        if ($part -notmatch '^[\w#-]+(?:\.(ini|rules|txt))?$') { throw "Invalid output path: $Relative" }
+        $path = Join-Path $path $part
+        Assert-RegularPath $path
+    }
+    return $path
+}
+
+function Publish-Artifacts {
+    # Nothing outside the private workspace is changed until every flavor succeeds.
+    # Limit publication to the generated buckets and the named releases/changelogs.
+    $repo = Split-Path -Parent $PSScriptRoot
+    $published = [Collections.Stack]::new()
+    try {
+        foreach ($relative in $script:Outputs) {
+            $staged = Join-Path $script:Workspace $relative
+            if (-not (Test-Path -LiteralPath $staged -PathType Leaf)) { continue }
+            $target = Get-OutputPath $repo $relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            $backup = $null
+            if ([IO.File]::Exists($target)) {
+                $backup = Join-Path $script:Workspace ([guid]::NewGuid().ToString('N') + '.bak')
+                [IO.File]::Replace($staged, $target, $backup)
+            } else {
+                [IO.File]::Move($staged, $target)
+            }
+            $published.Push(@{ Target = $target; Backup = $backup; Staged = $staged })
+        }
+    } catch {
+        while ($published.Count) {
+            $item = $published.Pop()
+            if ($item.Backup) {
+                [IO.File]::Replace($item.Backup, $item.Target, $item.Staged)
+            } else {
+                [IO.File]::Move($item.Target, $item.Staged)
+            }
+        }
+        throw
+    }
+}
+
+$script:Workspace = $null
+$script:Outputs = @()
+$entered = $false
+$success = $false
 try {
     $script:Winapp2oolPath = Find-Winapp2ool
-    if (-not $script:Winapp2oolPath) {
-        Write-ErrorMsg "Cannot continue without winapp2ool.exe"
-        exit 1
+    if (-not $script:Winapp2oolPath) { throw "Cannot continue without winapp2ool.exe" }
+
+    if ($PSBoundParameters.ContainsKey('GenerateTo')) {
+        if ($Verify -or $GenerateTo -notmatch '^\\[\w-]+(?:\\[\w-]+)*$') { throw 'Use -GenerateTo \Parent\NewDirectory without -Verify' }
+        $target = Get-OutputPath $PSScriptRoot $GenerateTo.Substring(1)
+        if (Test-Path -LiteralPath $target) { throw "Generation target already exists: $target" }
     }
 
-    # Generate-and-stop. Deliberately does NOT compare against Entries\: the caller is
-    # diffing two generated trees against each other, so the committed artifacts are
-    # not part of the question and their staleness must not fail the run.
+    $privateRoot = Join-Path $PSScriptRoot ('.winapp2-build-' + [guid]::NewGuid().ToString('N'))
+    $script:Workspace = (New-Item -ItemType Directory -Path $privateRoot).FullName
+    $stage = Join-Path $script:Workspace 'Assembler'
+    $catalogs = @('BrowserBuilder', 'UWP', 'EntryBuilder', 'Scaffolds')
+    if (-not ($GenerateTo -or $Verify)) {
+        $catalogs += @('CCleaner', 'CCleaner7', 'FluentCleaner', 'BleachBit', 'Tron', 'SystemNinja')
+    }
+    foreach ($catalog in $catalogs) {
+        Copy-Catalog (Join-Path $PSScriptRoot $catalog) (Join-Path $stage $catalog)
+    }
+    Push-Location -LiteralPath $stage
+    $entered = $true
+
     if ($GenerateTo) {
-        $target = Join-Path $PSScriptRoot $GenerateTo.TrimStart('\')
-        if (Test-Path $target) { Remove-Item $target -Recurse -Force }
-        if (-not (Build-Artifacts -OutputRoot $GenerateTo)) { exit 1 }
-        Write-Host "`nArtifacts generated into $target" -ForegroundColor Green
-        exit 0
-    }
-
-    if ($Verify) {
+        if (-not (Build-Artifacts -OutputRoot '\Entries')) { exit 1 }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        [IO.Directory]::Move((Join-Path $stage 'Entries'), $target)
+        Write-Host "Artifacts generated into $target" -ForegroundColor Green
+    } elseif ($Verify) {
         if (-not (Test-Artifacts)) { exit 1 }
-        Write-Host "`nCharacteristic test passed" -ForegroundColor Green
-        exit 0
+        Write-Host "Characteristic test passed" -ForegroundColor Green
+    } else {
+        Backup-Files
+        if (-not (Build-MainFile)) { exit 1 }
+        if (-not (Build-CCCleanerFlavor)) { exit 1 }
+        if (-not (Build-CCleaner7Flavor)) { exit 1 }
+        if (-not (Build-FluentCleanerFlavor)) { exit 1 }
+        if (-not (Build-BleachBitFlavor)) { exit 1 }
+        if (-not (Build-TronFlavor)) { exit 1 }
+        if (-not (Build-SystemNinjaFlavor)) { exit 1 }
+        Publish-Artifacts
+        Write-Host "Winapp2.ini successfully built" -ForegroundColor Green
     }
-
-    Backup-Files
-
-    if (-not (Build-MainFile)) { exit 1 }
-    if (-not (Build-CCCleanerFlavor)) { exit 1 }
-    if (-not (Build-CCleaner7Flavor)) { exit 1 }
-    if (-not (Build-FluentCleanerFlavor)) { exit 1 }
-    if (-not (Build-BleachBitFlavor)) { exit 1 }
-    if (-not (Build-TronFlavor)) { exit 1 }
-    if (-not (Build-SystemNinjaFlavor)) { exit 1 }
-
-    Remove-TemporaryFiles
-
-    Write-Host "`nWinapp2.ini successfully built" -ForegroundColor Green
-    exit 0
-}
-catch {
+    $success = $true
+} catch {
     Write-ErrorMsg "Unexpected error: $_"
     exit 1
+} finally {
+    if ($entered) { Pop-Location }
+    if ($script:Workspace) {
+        if ($success) {
+            # The only tree eligible for cleanup was allocated exclusively above.
+            Assert-RegularPath $script:Workspace
+            if ([IO.Path]::GetFullPath($privateRoot) -ne $script:Workspace -or
+                (Split-Path -Parent $script:Workspace) -ne $PSScriptRoot) { throw "Unsafe scratch path" }
+            # Do not traverse any reparse points placed in the private workspace.
+            $links = Get-ChildItem -LiteralPath $script:Workspace -Force -Recurse -Attributes ReparsePoint
+            if ($links) { throw "Unexpected link in $script:Workspace. Workspace retained." }
+            Remove-Item -LiteralPath $script:Workspace -Recurse -Force
+        } else {
+            Write-Host "Build files retained in $script:Workspace" -ForegroundColor Yellow
+            $log = Join-Path $script:Workspace 'Assembler\winapp2ool.log'
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 }
+        }
+    }
 }
+exit 0

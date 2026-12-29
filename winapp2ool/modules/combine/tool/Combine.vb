@@ -99,6 +99,7 @@ Public Module Combine
         If Not Directory.Exists(targetDir) Then
 
             setNextMenuHeaderText("Target directory not found. Please select a valid directory.", printColor:=ConsoleColor.Red)
+            If IsCommandLineMode Then Environment.ExitCode = 1
             Return
 
         End If
@@ -171,6 +172,7 @@ Public Module Combine
                     Catch ex As Exception
 
                         handleCombineException(filePath, outputMenu, ex)
+                        If CombineStrictNames Then Throw
 
                     End Try
 
@@ -216,6 +218,7 @@ Public Module Combine
                 gLog(emptyOutputMsg, cond:=outputIsEmpty)
                 outputMenu.AddWarning(emptyOutputMsg, condition:=outputIsEmpty)
 
+                If outputIsEmpty AndAlso IsCommandLineMode Then Environment.ExitCode = 1
                 Dim outputWasSaved = Not outputIsEmpty AndAlso Not strictNamesViolated
 
                 combinedOutput.OverwriteToFile(combinedOutput.ToString(), outputWasSaved)
@@ -311,6 +314,7 @@ Public Module Combine
 
         If currentFile.Count = 0 Then
 
+            If CombineStrictNames Then Throw New InvalidDataException($"No sections in input: {filepath}")
             gLog($"Skipping file with no sections: {Path.GetFileName(filepath)}", buffr:=True)
             Return
 

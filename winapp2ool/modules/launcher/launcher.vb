@@ -44,6 +44,7 @@ Public Module launcher
 
         Try
 
+            SuppressOutput = Environment.GetCommandLineArgs().Any(Function(a) a.Equals("-s", StringComparison.OrdinalIgnoreCase))
             tryResizeWindow()
 
             ' don't bother checking checking the connection if we know we want to be offline
@@ -60,6 +61,7 @@ Public Module launcher
             Dim curDirIsTemp As Boolean = Environment.CurrentDirectory.Equals(Environment.GetEnvironmentVariable("temp"), StringComparison.InvariantCultureIgnoreCase)
             cantDownloadExecutable = curDirIsTemp OrElse DotNetFrameworkOutOfDate
 
+            currentVersion = FileVersionInfo.GetVersionInfo(Reflection.Assembly.GetEntryAssembly().Location).FileVersion
             LoadWinapp2oolsettings()
 
             processCommandLineArgs()
@@ -74,7 +76,6 @@ Public Module launcher
 
             End If
 
-            currentVersion = FileVersionInfo.GetVersionInfo(Environment.GetCommandLineArgs(0)).FileVersion
             Console.Title = $"Winapp2ool v{currentVersion}"
             Dim launchHeader = $"Winapp2ool v{currentVersion} - A multitool for winapp2.ini"
             setNextMenuHeaderText(launchHeader, printColor:=ConsoleColor.Cyan)
@@ -87,6 +88,8 @@ Public Module launcher
 
         Catch ex As Exception
 
+            Environment.ExitCode = 1
+            If SuppressOutput Then Console.Error.WriteLine(ex.Message)
             exc(ex)
 
         End Try

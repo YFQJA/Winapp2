@@ -35,21 +35,22 @@ Public Module updater
     ''' <summary> Indicates that an update check has been performed </summary>
     Public Property checkedForUpdates As Boolean = False
 
-    ''' <summary> Pads the seconds portion of the version number, ensuring that it always have a length of 5 </summary>
-    ''' <param name="version"> A version number to pad </param>
-    Private Sub padVersionNum(ByRef version As String)
-        Dim tmp = version.Split(CChar("."))
-        Dim tmp1 = tmp.Last
-        While tmp1.Length < 5
-            tmp1 = "0" & tmp1
-        End While
-        version = version.Replace(tmp.Last, tmp1)
-    End Sub
+    ''' <summary>Compare parsed version components without rewriting the version strings.</summary>
+    Friend Function IsNewerToolVersion(local As String, remote As String) As Boolean
+        Dim installed As Version = Nothing, available As Version = Nothing
+        Return Version.TryParse(local, installed) AndAlso Version.TryParse(remote, available) AndAlso
+               available.CompareTo(installed) > 0
+    End Function
 
     Public Function getRemoteVersion(remotelink As String) As String
         If remotelink Is Nothing Then argIsNull(NameOf(remotelink)) : Return ""
         Dim tmpPath = setDownloadedFileStage(remotelink)
-        Return getVersionFromLocalFile(tmpPath)
+        If tmpPath Is Nothing Then Return ""
+        Try
+            Return getVersionFromLocalFile(tmpPath)
+        Finally
+            File.Delete(tmpPath)
+        End Try
     End Function
 
     ''' <summary> Checks the versions of winapp2ool, .NET, and winapp2.ini and notes which, if any, are out of date </summary>
@@ -65,13 +66,12 @@ Public Module updater
         latestWa2Ver = getRemoteVersion(getWinappLink)
         ' This should only be true if a user somehow has internet but cannot otherwise connect to the GitHub resources used to check for updates
         ' In this instance we should consider the update check to have failed and put the application into offline mode
-        If latestVersion.Length = 0 Or latestWa2Ver.Length = 0 Then updateCheckFailed("online", True) : Return
-        ' Pad both versions before comparing so that a short last segment (e.g. a build time shortly after midnight)
-        ' does not produce a numerically shorter string and cause a false positive or false negative update result
-        padVersionNum(latestVersion)
-        padVersionNum(currentVersion)
-        ' Observe whether or not updates are available, using val to avoid conversion mistakes
-        updateIsAvail = Val(latestVersion.Replace(".", "")) > Val(currentVersion.Replace(".", ""))
+        If String.IsNullOrWhiteSpace(latestVersion) OrElse String.IsNullOrWhiteSpace(latestWa2Ver) Then
+            updateCheckFailed("online", True)
+            Return
+        End If
+
+        updateIsAvail = IsNewerToolVersion(currentVersion, latestVersion)
         localWa2Ver = getVersionFromLocalFile()
         waUpdateIsAvail = Val(latestWa2Ver) > Val(localWa2Ver)
         checkedForUpdates = True
@@ -79,11 +79,11 @@ Public Module updater
         gLog($"Winapp2ool:")
         gLog("  Local: " & currentVersion)
         gLog("  Remote: " & latestVersion)
-        gLog("Winapp2.ini:")
+        gLog($"{getLocalWinappName()}:")
         gLog("  Local: " & localWa2Ver)
         gLog("  Remote: " & latestWa2Ver)
         Dim bothUpdatesAreAvail = waUpdateIsAvail And updateIsAvail
-        Dim updHeader = $"Update{If(bothUpdatesAreAvail, "s", "")} available for {If(updateIsAvail, "winapp2ool ", "")}{If(bothUpdatesAreAvail, "and ", "")}{If(waUpdateIsAvail, "winapp2.ini", "")}"
+        Dim updHeader = $"Update{If(bothUpdatesAreAvail, "s", "")} available for {If(updateIsAvail, "winapp2ool ", "")}{If(bothUpdatesAreAvail, "and ", "")}{If(waUpdateIsAvail, getLocalWinappName(), "")}"
         setNextMenuHeaderText(updHeader, waUpdateIsAvail Or updateIsAvail, ConsoleColor.Green)
 
     End Sub
@@ -100,9 +100,13 @@ Public Module updater
             If Not alreadyDownloadedExecutable Then
                 Try
                     Dim tmpPath = setDownloadedFileStage(betaToolLink)
-                    alreadyDownloadedExecutable = True
-                    ' This places a lock on winapp2ool.exe in the tmp folder that will remain until we close the application
-                    latestVersion = FileVersionInfo.GetVersionInfo(tmpPath).FileVersion
+                    If tmpPath Is Nothing Then Return
+                    Try
+                        latestVersion = FileVersionInfo.GetVersionInfo(tmpPath).FileVersion
+                        alreadyDownloadedExecutable = True
+                    Finally
+                        File.Delete(tmpPath)
+                    End Try
                 Catch ex As FileNotFoundException
                     handleFileNotFoundException(ex)
                 End Try
@@ -124,7 +128,7 @@ Public Module updater
     Private Function getVersionFromLocalFile(Optional path As String = "") As String
         ' Handle a special version.txt edge case
         If path.EndsWith("version.txt", StringComparison.InvariantCultureIgnoreCase) Then Return getFileDataAtLineNum(path)
-        If path.Length = 0 Then path = Environment.CurrentDirectory & "\winapp2.ini"
+        If path.Length = 0 Then path = IO.Path.Combine(Environment.CurrentDirectory, getLocalWinappName())
         If Not File.Exists(path) Then Return "000000 (file not found)"
         Dim versionString = getFileDataAtLineNum(path)
         Return If(versionString.ToUpperInvariant.Contains("VERSION"), versionString.Split(CChar(" "))(2), "000000 (version not found)")
@@ -138,36 +142,87 @@ Public Module updater
 
     ''' <summary> Replaces the currently running executable with the latest from GitHub before launching that new executable and closing the current one,
     ''' ensures that this change can be undone by backing up the current version before replacing it </summary>
-    Public Sub autoUpdate()
+    Public Sub autoUpdate(Optional resumeArgs As String() = Nothing)
+        If isOffline Then
+            If IsCommandLineMode OrElse SuppressOutput Then Environment.ExitCode = 1
+            setNextMenuHeaderText("Offline mode. The existing tool was kept.", printColor:=ConsoleColor.Red)
+            Return
+        End If
         gLog("Starting auto update process")
         ' The only time currentVersion will still be blank when we arrive at this line is if winapp2ool is launched with the -autoupdate flag 
-        If currentVersion = "" Then currentVersion = FileVersionInfo.GetVersionInfo(Environment.GetCommandLineArgs(0)).FileVersion
-        Dim backupName = $"winapp2ool v{currentVersion}.exe.bak"
-        Dim w2lName = "winapp2ool.exe"
+        Dim running = Reflection.Assembly.GetEntryAssembly().Location
+        Dim staged = setDownloadedFileStage(toolExeLink(), Path.GetDirectoryName(running))
+        If staged Is Nothing Then
+            setNextMenuHeaderText("Download failed. The existing tool was kept.", printColor:=ConsoleColor.Red)
+            If IsCommandLineMode OrElse SuppressOutput Then Environment.ExitCode = 1
+            Return
+        End If
+
+        Dim child As Process = Nothing
         Try
-            ' Ensure we always have the latest version
-            Dim tmpToolPath = setDownloadedFileStage(toolExeLink)
-            If Not File.Exists(tmpToolPath) Then Throw New WebException
-            ' Replace any existing backups of this version before backing it up
-            fDelete($"{Environment.CurrentDirectory}\{backupName}")
-            File.Move(Environment.GetCommandLineArgs(0), backupName)
-            ' Ensure that we don't have lingering winapp2ool.exes 
-            fDelete(w2lName)
-            ' Move the latest version to the current directory and launch it
-            File.Move(tmpToolPath, $"{Environment.CurrentDirectory}\{w2lName}")
-            Dim args = ""
-            ' Pass any args that were used to start this instance of winapp2ool over to the next instance 
-            If cmdargs.Count > 1 Then cmdargs.ForEach(Sub(arg) args += arg & ", ")
-            ' Remove the trailing comma 
-            If Not args.Length = 0 Then args = args.Remove(args.Length - 2)
-            Process.Start(w2lName, args)
-            Environment.Exit(0)
-        Catch ex As IOException
-            handleIOException(ex)
-            File.Move(backupName, w2lName)
-        Catch ex As WebException
-            handleWebException(ex)
-            File.Move(backupName, w2lName)
+            InstallStagedTool(staged, running,
+                Sub(executable)
+                    ' Explicit silent updates end here. Only -autoupdate supplies a module to resume.
+                    If resumeArgs Is Nothing AndAlso SuppressOutput Then Return
+                    child = Process.Start(executable, UpdateArguments(resumeArgs))
+                    If child Is Nothing Then Throw New IOException("Unable to start the update.")
+                End Sub)
+        Finally
+            If File.Exists(staged) Then File.Delete(staged)
+        End Try
+        If child IsNot Nothing AndAlso SuppressOutput Then
+            child.WaitForExit()
+            Environment.ExitCode = child.ExitCode
+            child.Dispose()
+        End If
+        Environment.Exit(Environment.ExitCode)
+    End Sub
+
+    Friend Function UpdateArguments(resumeArgs As String()) As String
+        If resumeArgs Is Nothing OrElse Not resumeArgs.Any(Function(a) a.Equals("-autoupdate", StringComparison.OrdinalIgnoreCase)) Then Return ""
+        Return String.Join(" ", resumeArgs.Where(Function(a) Not a.Equals("-autoupdate", StringComparison.OrdinalIgnoreCase)).
+                           Select(AddressOf QuoteArgument))
+    End Function
+
+    ' .NET Framework Process.Start takes a Windows command line, not an argv array.
+    ' Escape backslashes preceding a quote or the closing delimiter.
+    Private Function QuoteArgument(value As String) As String
+        Dim result As New Text.StringBuilder("""")
+        Dim slashes = 0
+        For Each c In value
+            If c = "\"c Then
+                slashes += 1
+            Else
+                result.Append("\"c, If(c = """"c, slashes * 2 + 1, slashes)).Append(c)
+                slashes = 0
+            End If
+        Next
+        Return result.Append("\"c, slashes * 2).Append(""""c).ToString()
+    End Function
+
+    Friend Sub InstallStagedTool(staged As String, running As String, launch As Action(Of String))
+        Dim backup = running & "." & Guid.NewGuid().ToString("N") & ".bak"
+        Dim candidateId = AtomicFile.Identity(staged)
+        Dim candidateBytes = File.ReadAllBytes(staged)
+        File.Replace(staged, running, backup)
+        Try
+            launch(running)
+        Catch
+            ' The old image may still be executing from the backup and cannot be moved.
+            ' Copy it through a fresh sibling, leaving the backup available for recovery.
+            AtomicFile.Write(running,
+                Sub(output)
+                    Using previous = File.OpenRead(backup)
+                        previous.CopyTo(output)
+                    End Using
+                End Sub,
+                Sub(restored)
+                    If Not Object.Equals(candidateId, AtomicFile.Identity(running)) OrElse
+                       Not File.ReadAllBytes(running).SequenceEqual(candidateBytes) Then
+                        Throw New IOException($"Update target changed during launch. Previous tool kept at {backup}")
+                    End If
+                End Sub)
+            Throw
         End Try
     End Sub
 

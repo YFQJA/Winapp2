@@ -78,6 +78,6 @@ Public Class lintRule
 
     ''' <summary> Returns a Boolean indicating whether or not the repairs gated by this rule should be run </summary>
     Public Function fixFormat() As Boolean
-        Return RepairErrsFound Or (RepairSomeErrsFound And ShouldRepair)
+        Return ShouldScan AndAlso ShouldRepair AndAlso (RepairErrsFound OrElse RepairSomeErrsFound)
     End Function
 End Class

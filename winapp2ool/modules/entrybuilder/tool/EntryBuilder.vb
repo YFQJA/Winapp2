@@ -534,6 +534,7 @@ Public Module EntryBuilder
     ''' </remarks>
     Public Sub handleCmdLine()
 
+        InitDefaultEntryBuilderSettings()
         Dim spec As New CliArgSpec("entrybuilder")
         spec.WithFile(1, EntryBuilderFile1) _
             .WithFile(2, EntryBuilderFile2) _
@@ -556,9 +557,13 @@ Public Module EntryBuilder
         clrConsole()
 
         Dim sourceDir = EntryBuilderFile1.Dir
+        If Not EntryBuilderSplitOutput Then
+            AtomicFile.ProtectGeneratorInputs(EntryBuilderFile2.Path(), sourceDir, EntryBuilderFile3.Path(), EntryBuilderFile4.Path())
+        End If
         Dim sourceIni = combineSourceDir(sourceDir)
 
         If sourceIni.Count = 0 Then
+            If IsCommandLineMode Then Environment.ExitCode = 1
 
             setNextMenuHeaderText($"No EntryBuilder source definitions found in: {sourceDir}", printColor:=ConsoleColor.Red)
             Return
@@ -1808,6 +1813,11 @@ Public Module EntryBuilder
         For c = AscW("A"c) To AscW("Z"c) : letters.Add(ChrW(c)) : Next
 
         Dim buckets = letters.ToDictionary(Function(l) l, Function(l) iniFile2.Empty(EntryBuilderFile2.Dir, l & ".ini"))
+
+        ' Check every destination before the first write, including empty buckets.
+        For Each candidate In buckets.Values
+            AtomicFile.ProtectGeneratorInputs(candidate.Path(), EntryBuilderFile1.Dir, EntryBuilderFile3.Path(), EntryBuilderFile4.Path())
+        Next
 
         For Each section In outputFile
 

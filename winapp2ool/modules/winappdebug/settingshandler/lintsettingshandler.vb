@@ -67,7 +67,10 @@ Module lintsettingshandler
             If scanVal <> "" Then rule.ShouldScan = CBool(scanVal)
             Dim repairVal = GetSetting(NameOf(WinappDebug), rule.LintName & "_Repair")
             If repairVal <> "" Then rule.ShouldRepair = CBool(repairVal)
+            If Not rule.ShouldScan Then rule.turnOff()
         Next
+
+        If RepairErrsFound OrElse RepairSomeErrsFound Then determineScanSettings()
 
     End Sub
 

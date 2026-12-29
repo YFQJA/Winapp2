@@ -141,7 +141,7 @@ Module Downloader
                     Select Case arg.ToUpperInvariant
                         Case "1", "WINAPP2"
                             fileLink = getWinappLink()
-                            downloadFile.Name = If(fileLink.Contains("SystemNinja"), "winapp2.rules", "winapp2.ini")
+                            downloadFile.Name = getLocalWinappName()
                         Case "2", "WINAPP2OOL"
                             fileLink = toolExeLink()
                             downloadFile.Name = "winapp2ool.exe"
@@ -161,8 +161,9 @@ Module Downloader
             .Parse()
 
         If fileLink.Length = 0 Then printValidArgsExit("No file was specified for download")
+        RequireDownloadConnection()
 
-        If downloadFile.Name = "winapp2ool.exe" AndAlso downloadFile.Dir = Environment.CurrentDirectory Then autoUpdate() : Return
+        If IsToolUpdate(fileLink, downloadFile.Path()) Then autoUpdate() : Return
 
         download(downloadFile, fileLink)
 
@@ -194,6 +195,21 @@ Module Downloader
 
         Return If(isBeta, betaToolLink, toolLink)
 
+    End Function
+
+    Friend Function IsToolUpdate(source As String, destination As String) As Boolean
+        Dim target = IO.Path.GetFullPath(destination)
+        If Not String.Equals(source, toolExeLink(), StringComparison.Ordinal) Then
+            If IO.Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) Then
+                Throw New IO.InvalidDataException("Refusing to save a data download as an executable.")
+            End If
+            Return False
+        End If
+        Return target.Equals(IO.Path.Combine(Environment.CurrentDirectory, "winapp2ool.exe"), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Public Function getLocalWinappName() As String
+        Return If(CurrentWinappFlavor = WinappFlavor.SystemNinja, "winapp2.rules", "winapp2.ini")
     End Function
 
     ''' <summary>

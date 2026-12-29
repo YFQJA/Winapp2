@@ -92,8 +92,12 @@ Public Module Flavorizer
 
         Dim baseFile = FlavorizerFile1.Load(FlavorizerModuleSettingsChanged, NameOf(Flavorizer), NameOf(FlavorizerFile1), NameOf(FlavorizerModuleSettingsChanged))
 
-        ' Ordinarily, we would gate this but it's actually probably fine if the base file is empty 
+        ' An intentionally empty base file is valid. A cancelled or missing input is not.
         ' If Not enforceFileHasContent(baseFile) Then Return
+        If baseFile Is Nothing Then
+            If IsCommandLineMode Then Environment.ExitCode = 1
+            Return
+        End If
 
         Dim applyingTxt = $"Applying flavor to {FlavorizerFile1.Name}"
         Dim output As New MenuSection
@@ -114,7 +118,7 @@ Public Module Flavorizer
             output.AddColoredLine(numFilesApplyingMsg, ConsoleColor.Cyan)
             gLog(numFilesApplyingMsg)
 
-            performFlavorization(output)
+            performFlavorization(baseFile, output)
 
             Dim finishedMsg = "Flavorization completed successfully"
             output.AddBoxWithText(finishedMsg)
@@ -135,9 +139,7 @@ Public Module Flavorizer
     ''' </summary>
     '''
     ''' <param name="menuOutput">The <c> MenuSection </c> to which flavorization output lines are appended</param>
-    Private Sub performFlavorization(ByRef menuOutput As MenuSection)
-
-        Dim baseFile = iniFile2.FromFile(FlavorizerFile1.Path())
+    Private Sub performFlavorization(baseFile As iniFile2, ByRef menuOutput As MenuSection)
         Dim saveFile = iniFile2.Empty(FlavorizerFile2.Dir, FlavorizerFile2.Name)
 
         Dim additionsFile = If(FlavorizerFile8.Name.Length > 0 AndAlso FlavorizerFile8.Exists(), iniFile2.FromFile(FlavorizerFile8.Path()), Nothing)

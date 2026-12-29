@@ -147,6 +147,11 @@ Public Class iniFileChooser
 
         While Not Exists()
 
+            If SuppressOutput Then
+                gLog($"Input file missing: {Path()}")
+                If IsCommandLineMode Then Environment.ExitCode = 1
+                Return Nothing
+            End If
             initModule("File Chooser", AddressOf PrintMenu, AddressOf HandleInput)
 
             If Not Exists() Then Return Nothing
