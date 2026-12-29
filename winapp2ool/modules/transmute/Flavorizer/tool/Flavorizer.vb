@@ -118,7 +118,14 @@ Public Module Flavorizer
             output.AddColoredLine(numFilesApplyingMsg, ConsoleColor.Cyan)
             gLog(numFilesApplyingMsg)
 
-            performFlavorization(baseFile, output)
+            Try
+                performFlavorization(baseFile, output)
+            Catch ex As IO.InvalidDataException
+                If IsCommandLineMode OrElse SuppressOutput Then Environment.ExitCode = 1
+                gLog(ex.Message)
+                setNextMenuHeaderText(ex.Message, printColor:=ConsoleColor.Red)
+                Return
+            End Try
 
             Dim finishedMsg = "Flavorization completed successfully"
             output.AddBoxWithText(finishedMsg)

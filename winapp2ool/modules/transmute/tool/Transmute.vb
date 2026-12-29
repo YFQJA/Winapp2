@@ -474,7 +474,9 @@ Public Module Transmute
 
         If sourceFile Is Nothing Then gLog("Source file not provided, skipping!") : Return
 
-        If baseFile Is Nothing OrElse baseFile.Count = 0 Then
+        ' Flavorize can remove the last section before its final, in-memory additions pass.
+        Dim canRepopulate = skipFormat AndAlso transmuteMode = TransmuteMode.Add
+        If baseFile Is Nothing OrElse (baseFile.Count = 0 AndAlso Not canRepopulate) Then
             gLog("Base file is empty or not provided, skipping!")
             Return
         End If
@@ -1169,6 +1171,18 @@ Public Module Transmute
 
     End Function
 
+    ' Headers and comments are possible even when the last usable key is gone.
+    Private Function hasFlavorContent(file As iniFile2, winapp As Boolean) As Boolean
+        If file Is Nothing Then Return False
+        For Each section In file
+            For Each key In section.Keys
+                If key.typeIs("Error") OrElse String.IsNullOrWhiteSpace(key.Value) Then Continue For
+                If Not winapp OrElse key.typeIs("FileKey", True) OrElse key.typeIs("RegKey", True) Then Return True
+            Next
+        Next
+        Return False
+    End Function
+
     ''' <summary>
     ''' Applies a 'flavor' to an <c> iniFile2 </c>. A flavor is like a compatibility layer that
     ''' allows a base file to be adjusted in slight ways to make it more suitable to a specific use
@@ -1259,6 +1273,10 @@ Public Module Transmute
                       Optional isWinapp As Boolean = True,
                       Optional publish As Boolean = True)
 
+        If publish AndAlso Not hasFlavorContent(baseFile, False) Then
+            Throw New IO.InvalidDataException("Cannot flavorize an empty base. Existing output kept.")
+        End If
+
         Dim flavorizingMsg = $"Flavorizing {baseFile.Name}"
         menuOutput.AddColoredLine(flavorizingMsg, ConsoleColor.Magenta)
         gLog(flavorizingMsg)
@@ -1295,17 +1313,18 @@ Public Module Transmute
             RecognizeGlobalSections = previousGlobals
         End Try
 
+        Dim formatted As winapp2file2 = Nothing
         If isWinapp Then
-
-            Dim wf2 As New winapp2file2(baseFile)
-            wf2.SortEntries()
-            If publish Then outputFile.OverwriteToFile(wf2.ToWinapp2String())
-            baseFile = wf2.ToIni()
-
-        Else
-
-            If publish Then outputFile.OverwriteToFile(baseFile.ToString(IniFileWriteFormat.Alphabetical))
-
+            formatted = New winapp2file2(baseFile)
+            formatted.SortEntries()
+            baseFile = formatted.ToIni()
+        End If
+        If publish Then
+            If Not hasFlavorContent(baseFile, isWinapp) Then
+                Throw New IO.InvalidDataException("The flavor has no usable keys. Existing output kept.")
+            End If
+            outputFile.OverwriteToFile(If(isWinapp, formatted.ToWinapp2String(),
+                                          baseFile.ToString(IniFileWriteFormat.Alphabetical)))
         End If
 
         Dim flavorizedMsg = $"{baseFile.Name} Flavorized"
